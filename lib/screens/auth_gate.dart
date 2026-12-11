@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/sync_offline_service.dart';
 import '../services/wifi_guard_service.dart';
 import 'pos_screen.dart';
 import 'quick_scan_screen.dart';
@@ -19,6 +21,12 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   final _supabase = Supabase.instance.client;
+
+  @override
+  void initState() {
+    super.initState();
+    SyncOfflineService.init();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -113,7 +121,7 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
     } on AuthException catch (e) {
       String msg = e.message;
       if (msg.toLowerCase().contains('already registered')) {
-        msg = 'Nama "$rawName" sudah dipakai. Tambahkan nama belakang (contoh: $rawName 2).';
+        msg = 'Nama "$rawName" sudah dipakai. Tambahkan angka/nama belakang.';
       } else if (msg.toLowerCase().contains('invalid login')) {
         msg = 'Nama atau password salah. Pastikan penulisan nama sama seperti saat mendaftar.';
       }
@@ -236,26 +244,51 @@ class _AccessVerificationScreenState extends State<AccessVerificationScreen> {
   JsonMap? _profile;
   bool _wifiAllowed = false;
   String _blockReason = '';
+  Timer? _autoPollTimer;
 
   @override
   void initState() {
     super.initState();
-    _verify();
+    _verify(silent: false);
+    SyncOfflineService.syncTick.addListener(_onRemoteSync);
+    _autoPollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_profile == null || _profile?['status'] != 'active' || !_wifiAllowed) {
+        _verify(silent: true);
+      }
+    });
   }
 
-  Future<void> _verify() async {
-    setState(() => _checking = true);
+  @override
+  void dispose() {
+    SyncOfflineService.syncTick.removeListener(_onRemoteSync);
+    _autoPollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onRemoteSync() {
+    _verify(silent: true);
+  }
+
+  Future<void> _verify({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _checking = true);
     try {
       final profile = await _supabase.from('profiles').select().eq('id', widget.userId).single();
       _profile = profile;
 
       if (profile['status'] == 'active') {
-        final wifiCheck = await WifiGuardService.verifyAccess(profile['role']);
+        final wifiCheck = await WifiGuardService.verifyAccess(profile);
         _wifiAllowed = wifiCheck['allowed'] == true;
         _blockReason = wifiCheck['reason'] ?? '';
+      } else {
+        _wifiAllowed = false;
       }
     } catch (e) {
-      _blockReason = 'Gagal memverifikasi akun: $e';
+      if (_profile != null && _profile!['status'] == 'active' &&
+          (_profile!['role'] == 'owner' || _profile!['allow_outside_wifi'] == true)) {
+        _wifiAllowed = true;
+      } else {
+        _blockReason = 'Gagal memverifikasi akun: $e';
+      }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -298,14 +331,14 @@ class _AccessVerificationScreenState extends State<AccessVerificationScreen> {
                       const Text('Menunggu Konfirmasi Owner', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       Text(
-                        'Halo ${_profile?['full_name'] ?? 'Karyawan'}, akun Anda telah terdaftar dengan WA ${_profile?['phone'] ?? '-'} namun belum diaktifkan oleh Owner UD GELORA JAYA.',
+                        'Halo ${_profile?['full_name'] ?? 'Karyawan'}, akun Anda telah terdaftar (WA: ${_profile?['phone'] ?? '-'}). Layar ini akan otomatis terbuka begitu Owner menyetujui akun Anda.',
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 20),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          FilledButton.icon(onPressed: _verify, icon: const Icon(Icons.refresh), label: const Text('Cek Status')),
+                          FilledButton.icon(onPressed: () => _verify(silent: false), icon: const Icon(Icons.refresh), label: const Text('Cek Status')),
                           const SizedBox(width: 12),
                           OutlinedButton(onPressed: () => _supabase.auth.signOut(), child: const Text('Keluar')),
                         ],
@@ -348,7 +381,7 @@ class _AccessVerificationScreenState extends State<AccessVerificationScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (status != 'revoked')
-                            FilledButton.icon(onPressed: _verify, icon: const Icon(Icons.wifi_find), label: const Text('Cek Ulang Wi-Fi')),
+                            FilledButton.icon(onPressed: () => _verify(silent: false), icon: const Icon(Icons.wifi_find), label: const Text('Cek Ulang Wi-Fi')),
                           const SizedBox(width: 12),
                           OutlinedButton(onPressed: () => _supabase.auth.signOut(), child: const Text('Keluar')),
                         ],
@@ -406,22 +439,61 @@ class _MainShellScreenState extends State<MainShellScreen> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('UD GELORA JAYA', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(width: 10),
+            const Flexible(
+              child: Text('UD GELORA JAYA', overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
                 color: _isOwner ? Colors.amber.shade700 : Colors.teal.shade700,
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                _isOwner ? 'OWNER' : 'PEGAWAI: ${widget.profile['full_name']}',
+                _isOwner ? 'OWNER' : '${widget.profile['full_name']}',
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
             ),
           ],
         ),
         actions: [
+          ValueListenableBuilder<bool>(
+            valueListenable: SyncOfflineService.isOnline,
+            builder: (context, online, _) {
+              return ValueListenableBuilder<int>(
+                valueListenable: SyncOfflineService.pendingCount,
+                builder: (context, pending, _) {
+                  return InkWell(
+                    onTap: () => SyncOfflineService.flushQueue(),
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: !online
+                            ? Colors.red.shade700
+                            : (pending > 0 ? Colors.orange.shade800 : Colors.green.shade700),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(online ? Icons.cloud_done : Icons.cloud_off, size: 14, color: Colors.white),
+                          const SizedBox(width: 4),
+                          Text(
+                            !online
+                                ? 'Offline${pending > 0 ? ' ($pending)' : ''}'
+                                : (pending > 0 ? 'Kirim ($pending)' : 'Sinkron'),
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Keluar Akun',
             icon: const Icon(Icons.logout),
