@@ -2,8 +2,8 @@ import 'package:barcode_widget/barcode_widget.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart' hide Barcode;
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/print_service.dart';
+import '../services/sync_offline_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -16,32 +16,38 @@ class QuickScanScreen extends StatefulWidget {
 }
 
 class _QuickScanScreenState extends State<QuickScanScreen> {
-  final _supabase = Supabase.instance.client;
   final _searchCtrl = TextEditingController();
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
-  List<JsonMap> _results = [];
-  bool _loading = false;
+  List<JsonMap> _allProducts = [];
+  bool _loading = true;
   bool _cameraActive = false;
 
   @override
   void initState() {
     super.initState();
-    _searchProducts('');
+    _loadProducts();
+    SyncOfflineService.syncTick.addListener(_onAutoSync);
   }
 
-  Future<void> _searchProducts(String query) async {
-    setState(() => _loading = true);
-    try {
-      var req = _supabase.from('products').select();
-      if (query.trim().isNotEmpty) {
-        final q = query.trim();
-        req = req.or('name.ilike.%$q%,barcode.ilike.%$q%,sku.ilike.%$q%');
-      }
-      final data = await req.order('name').limit(40);
-      if (mounted) setState(() => _results = List<JsonMap>.from(data));
-    } finally {
-      if (mounted) setState(() => _loading = false);
+  @override
+  void dispose() {
+    SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    super.dispose();
+  }
+
+  void _onAutoSync() {
+    _loadProducts(silent: true);
+  }
+
+  Future<void> _loadProducts({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loading = true);
+    final data = await SyncOfflineService.getProducts(limit: 300);
+    if (mounted) {
+      setState(() {
+        _allProducts = data;
+        _loading = false;
+      });
     }
   }
 
@@ -105,6 +111,15 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final results = q.isEmpty
+        ? _allProducts
+        : _allProducts.where((p) {
+            return p['name'].toString().toLowerCase().contains(q) ||
+                p['barcode'].toString().toLowerCase().contains(q) ||
+                (p['sku'] ?? '').toString().toLowerCase().contains(q);
+          }).toList();
+
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -121,14 +136,11 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              _searchProducts('');
-                            },
+                            onPressed: () => setState(() => _searchCtrl.clear()),
                           )
                         : null,
                   ),
-                  onChanged: _searchProducts,
+                  onChanged: (_) => setState(() {}),
                 ),
               ),
               const SizedBox(width: 10),
@@ -157,7 +169,6 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
                         _cameraActive = false;
                         _searchCtrl.text = code;
                       });
-                      _searchProducts(code);
                     }
                   },
                 ),
@@ -168,12 +179,12 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : _results.isEmpty
+                : results.isEmpty
                     ? const Center(child: Text('Barang tidak ditemukan.'))
                     : ListView.builder(
-                        itemCount: _results.length,
+                        itemCount: results.length,
                         itemBuilder: (context, index) {
-                          final item = _results[index];
+                          final item = results[index];
                           final disp = (item['stock_display'] as num).toDouble();
                           final wh = (item['stock_warehouse'] as num).toDouble();
                           return Card(
