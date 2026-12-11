@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart' hide Barcode;
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/print_service.dart';
 import '../services/sync_offline_service.dart';
 import '../services/whatsapp_service.dart';
@@ -16,21 +17,27 @@ class PosScreen extends StatefulWidget {
 }
 
 class _PosScreenState extends State<PosScreen> {
+  final _supabase = Supabase.instance.client;
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
   final _searchCtrl = TextEditingController();
   final _walkinNameCtrl = TextEditingController(text: 'Pembeli Umum');
   final _walkinPhoneCtrl = TextEditingController();
+  final _walkinAddressCtrl = TextEditingController();
+  final _walkinDriverCtrl = TextEditingController();
   final _discountCtrl = TextEditingController(text: '0');
   final _paidCtrl = TextEditingController(text: '0');
 
   List<JsonMap> _products = [];
   List<JsonMap> _customers = [];
+  List<JsonMap> _buyerDirectory = [];
   final List<JsonMap> _cart = [];
   final Map<String, TextEditingController> _qtyControllers = {};
 
   String _priceTier = 'retail';
   String _paymentMethod = 'tunai';
   String? _selectedCustomerId;
+  String? _matchedBuyerHint;
+  bool _isSyncingBuyerFields = false;
   DateTime _dueDate = DateTime.now().add(const Duration(days: 14));
   bool _showCamera = false;
   bool _submitting = false;
@@ -57,6 +64,14 @@ class _PosScreenState extends State<PosScreen> {
     _loadInitialData();
   }
 
+  String _normalizePhone(String raw) {
+    var digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.startsWith('62')) {
+      digits = '0${digits.substring(2)}';
+    }
+    return digits;
+  }
+
   String _formatQtyText(double q) {
     return q % 1 == 0 ? q.toInt().toString() : q.toString();
   }
@@ -70,14 +85,236 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _loadInitialData() async {
-    final prodData = await SyncOfflineService.getProducts(limit: 200);
+    final prodData = await SyncOfflineService.getProducts(limit: 250);
     final custData = await SyncOfflineService.getCustomers();
+
+    final Map<String, JsonMap> directoryMap = {};
+    for (var c in custData) {
+      final name = (c['name'] ?? '').toString().trim();
+      final phone = (c['phone'] ?? '').toString().trim();
+      final addr = (c['address'] ?? c['project_name'] ?? '').toString().trim();
+      if (name.isNotEmpty) {
+        directoryMap[name.toLowerCase()] = {
+          'name': name,
+          'phone': phone,
+          'address': addr,
+        };
+      }
+    }
+
+    try {
+      final recentSales = await _supabase
+          .from('sales')
+          .select('customer_name_walkin, customer_phone_walkin, delivery_address')
+          .order('created_at', ascending: false)
+          .limit(150);
+
+      for (var s in recentSales) {
+        final rawName = (s['customer_name_walkin'] ?? '').toString().trim();
+        final cleanName = rawName.contains(' (') ? rawName.split(' (').first.trim() : rawName;
+        final phone = (s['customer_phone_walkin'] ?? '').toString().trim();
+        final addr = (s['delivery_address'] ?? '').toString().trim();
+
+        if (cleanName.isNotEmpty && cleanName.toLowerCase() != 'pembeli umum') {
+          final key = cleanName.toLowerCase();
+          if (!directoryMap.containsKey(key)) {
+            directoryMap[key] = {'name': cleanName, 'phone': phone, 'address': addr};
+          } else {
+            if ((directoryMap[key]!['phone'] as String).isEmpty && phone.isNotEmpty) {
+              directoryMap[key]!['phone'] = phone;
+            }
+            if ((directoryMap[key]!['address'] as String).isEmpty && addr.isNotEmpty) {
+              directoryMap[key]!['address'] = addr;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
     if (mounted) {
       setState(() {
         _products = prodData;
         _customers = custData;
+        _buyerDirectory = directoryMap.values.toList();
       });
     }
+  }
+
+  void _onWalkinNameChanged(String val) {
+    if (_isSyncingBuyerFields) return;
+    final q = val.trim().toLowerCase();
+    if (q.isEmpty || q == 'pembeli umum') {
+      if (_matchedBuyerHint != null) setState(() => _matchedBuyerHint = null);
+      return;
+    }
+
+    final exact = _buyerDirectory.where((b) => b['name'].toString().toLowerCase() == q).toList();
+    if (exact.isNotEmpty) {
+      final found = exact.first;
+      final foundPhone = (found['phone'] ?? '').toString();
+      final foundAddr = (found['address'] ?? '').toString();
+      _isSyncingBuyerFields = true;
+      if (foundPhone.isNotEmpty) _walkinPhoneCtrl.text = foundPhone;
+      if (foundAddr.isNotEmpty && _walkinAddressCtrl.text.trim().isEmpty) {
+        _walkinAddressCtrl.text = foundAddr;
+      }
+      _isSyncingBuyerFields = false;
+      setState(() {
+        _matchedBuyerHint = 'Pelanggan lama terdeteksi: ${found['name']}${foundPhone.isNotEmpty ? ' ($foundPhone)' : ''}';
+      });
+    } else if (_matchedBuyerHint != null) {
+      setState(() => _matchedBuyerHint = null);
+    }
+  }
+
+  void _onWalkinPhoneChanged(String val) {
+    if (_isSyncingBuyerFields) return;
+    final normInput = _normalizePhone(val);
+    if (normInput.length < 8) {
+      if (_matchedBuyerHint != null) setState(() => _matchedBuyerHint = null);
+      return;
+    }
+
+    final exact = _buyerDirectory.where((b) {
+      final p = _normalizePhone((b['phone'] ?? '').toString());
+      return p.isNotEmpty && p == normInput;
+    }).toList();
+
+    if (exact.isNotEmpty) {
+      final found = exact.first;
+      final foundName = (found['name'] ?? '').toString();
+      final foundAddr = (found['address'] ?? '').toString();
+      _isSyncingBuyerFields = true;
+      if (foundName.isNotEmpty) _walkinNameCtrl.text = foundName;
+      if (foundAddr.isNotEmpty && _walkinAddressCtrl.text.trim().isEmpty) {
+        _walkinAddressCtrl.text = foundAddr;
+      }
+      _isSyncingBuyerFields = false;
+      setState(() {
+        _matchedBuyerHint = 'Nomor WA dikenali: $foundName (Nama terisi otomatis)';
+      });
+    } else if (_matchedBuyerHint != null) {
+      setState(() => _matchedBuyerHint = null);
+    }
+  }
+
+  void _showSavedBuyersPicker() {
+    final filterCtrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final q = filterCtrl.text.toLowerCase();
+          final matches = _buyerDirectory.where((b) {
+            return b['name'].toString().toLowerCase().contains(q) ||
+                b['phone'].toString().toLowerCase().contains(q);
+          }).toList();
+
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
+              left: 16,
+              right: 16,
+              top: 16,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Pilih Pembeli / Pelanggan Tersimpan', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: filterCtrl,
+                  decoration: const InputDecoration(
+                    hintText: 'Ketik nama atau nomor WA...',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (_) => setSheet(() {}),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 260,
+                  child: matches.isEmpty
+                      ? const Center(child: Text('Belum ada riwayat pembeli yang cocok.'))
+                      : ListView.builder(
+                          itemCount: matches.length,
+                          itemBuilder: (_, i) {
+                            final b = matches[i];
+                            return ListTile(
+                              leading: const CircleAvatar(child: Icon(Icons.person)),
+                              title: Text(b['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
+                              subtitle: Text('WA: ${b['phone'].toString().isEmpty ? '-' : b['phone']} • ${b['address'].toString().isEmpty ? 'Alamat -' : b['address']}'),
+                              onTap: () {
+                                _isSyncingBuyerFields = true;
+                                _walkinNameCtrl.text = b['name'];
+                                _walkinPhoneCtrl.text = b['phone'];
+                                _walkinAddressCtrl.text = b['address'];
+                                _isSyncingBuyerFields = false;
+                                setState(() {
+                                  _matchedBuyerHint = 'Dipilih: ${b['name']}';
+                                });
+                                Navigator.pop(ctx);
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _upsertBuyerDirectory({
+    required String name,
+    required String phone,
+    required String address,
+  }) async {
+    final cleanName = name.trim();
+    final cleanPhone = phone.trim();
+    final cleanAddr = address.trim();
+    if (cleanName.isEmpty || cleanName.toLowerCase() == 'pembeli umum') return;
+
+    try {
+      final existingByName = await _supabase
+          .from('customers')
+          .select()
+          .ilike('name', cleanName)
+          .limit(1);
+
+      if (existingByName.isNotEmpty) {
+        final id = existingByName.first['id'];
+        await _supabase.from('customers').update({
+          if (cleanPhone.isNotEmpty) 'phone': cleanPhone,
+          if (cleanAddr.isNotEmpty) 'address': cleanAddr,
+        }).eq('id', id);
+      } else if (cleanPhone.isNotEmpty) {
+        final existingByPhone = await _supabase
+            .from('customers')
+            .select()
+            .eq('phone', cleanPhone)
+            .limit(1);
+        if (existingByPhone.isNotEmpty) {
+          final id = existingByPhone.first['id'];
+          await _supabase.from('customers').update({
+            'name': cleanName,
+            if (cleanAddr.isNotEmpty) 'address': cleanAddr,
+          }).eq('id', id);
+        } else {
+          await _supabase.from('customers').insert({
+            'name': cleanName,
+            'phone': cleanPhone,
+            'address': cleanAddr,
+            'credit_limit': 0,
+            'total_debt': 0,
+          });
+        }
+      }
+    } catch (_) {}
   }
 
   double _getTierPrice(JsonMap p) {
@@ -125,6 +362,41 @@ class _PosScreenState extends State<PosScreen> {
       }
       _syncPaidAmount();
     });
+  }
+
+  void _showEditCartItemPriceDialog(int idx) {
+    if (!_isOwner) return;
+    final item = _cart[idx];
+    final priceCtrl = TextEditingController(text: (item['sell_price'] as num).toStringAsFixed(0));
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ubah Harga: ${item['product_name']}'),
+        content: TextField(
+          controller: priceCtrl,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Harga Jual Satuan (Rp)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () {
+              final newPrice = double.tryParse(priceCtrl.text) ?? 0;
+              if (newPrice > 0) {
+                setState(() {
+                  _cart[idx]['sell_price'] = newPrice;
+                  _cart[idx]['subtotal'] = (_cart[idx]['qty'] as double) * newPrice;
+                  _syncPaidAmount();
+                });
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('Terapkan'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _removeCartItem(int idx) {
@@ -175,15 +447,20 @@ class _PosScreenState extends State<PosScreen> {
       final remainingDebt = (_grandTotal - paid).clamp(0.0, double.infinity);
       final invoiceNo = 'INV-${DateFormat('yyyyMMdd-HHmmss').format(DateTime.now())}';
 
-      String customerName = _walkinNameCtrl.text.trim().isEmpty ? 'Pembeli Umum' : _walkinNameCtrl.text.trim();
+      String rawBuyerName = _walkinNameCtrl.text.trim().isEmpty ? 'Pembeli Umum' : _walkinNameCtrl.text.trim();
+      String customerName = rawBuyerName;
       String customerPhone = _walkinPhoneCtrl.text.trim();
-      String defaultAddress = '';
+      String defaultAddress = _walkinAddressCtrl.text.trim();
+      String defaultDriver = _walkinDriverCtrl.text.trim();
 
       if (_selectedCustomerId != null) {
         final cust = _customers.firstWhere((c) => c['id'] == _selectedCustomerId);
+        rawBuyerName = cust['name'] ?? 'Pelanggan Proyek';
         customerName = '${cust['name']}${cust['project_name'] != null ? ' (${cust['project_name']})' : ''}';
         customerPhone = cust['phone'] ?? '';
-        defaultAddress = cust['address'] ?? (cust['project_name'] ?? '');
+        if (defaultAddress.isEmpty) {
+          defaultAddress = cust['address'] ?? (cust['project_name'] ?? '');
+        }
 
         if (remainingDebt > 0) {
           final limit = (cust['credit_limit'] as num?)?.toDouble() ?? 0.0;
@@ -205,6 +482,8 @@ class _PosScreenState extends State<PosScreen> {
           'customer_id': _selectedCustomerId,
           'customer_name_walkin': customerName,
           'customer_phone_walkin': customerPhone,
+          'delivery_address': defaultAddress,
+          'driver_info': defaultDriver,
           'cashier_id': widget.profile['id'],
           'payment_method': _paymentMethod,
           'subtotal': _subtotal,
@@ -217,6 +496,10 @@ class _PosScreenState extends State<PosScreen> {
         'items': itemsSnapshot,
       });
 
+      if (!queuedOffline && _selectedCustomerId == null) {
+        await _upsertBuyerDirectory(name: rawBuyerName, phone: customerPhone, address: defaultAddress);
+      }
+
       setState(() {
         _cart.clear();
         for (var c in _qtyControllers.values) {
@@ -225,6 +508,9 @@ class _PosScreenState extends State<PosScreen> {
         _qtyControllers.clear();
         _discountCtrl.text = '0';
         _paidCtrl.text = '0';
+        _walkinAddressCtrl.clear();
+        _walkinDriverCtrl.clear();
+        _matchedBuyerHint = null;
       });
       await _loadInitialData();
 
@@ -237,11 +523,13 @@ class _PosScreenState extends State<PosScreen> {
             ),
           );
         }
-        _showPostSaleDialog(
+        _showPostSaleSheet(
           invoiceNo: invoiceNo,
+          rawBuyerName: rawBuyerName,
           customerName: customerName,
           customerPhone: customerPhone,
           defaultAddress: defaultAddress,
+          defaultDriver: defaultDriver,
           items: itemsSnapshot,
           total: totalSnapshot,
           paid: paid,
@@ -258,11 +546,13 @@ class _PosScreenState extends State<PosScreen> {
     }
   }
 
-  void _showPostSaleDialog({
+  void _showPostSaleSheet({
     required String invoiceNo,
+    required String rawBuyerName,
     required String customerName,
     required String customerPhone,
     required String defaultAddress,
+    required String defaultDriver,
     required List<JsonMap> items,
     required double total,
     required double paid,
@@ -271,106 +561,207 @@ class _PosScreenState extends State<PosScreen> {
   }) {
     final phoneCtrl = TextEditingController(text: customerPhone);
     final addressCtrl = TextEditingController(text: defaultAddress);
-    final driverCtrl = TextEditingController();
+    final driverCtrl = TextEditingController(text: defaultDriver);
 
-    showDialog(
+    Future<void> persistPostSaleMeta() async {
+      final p = phoneCtrl.text.trim();
+      final a = addressCtrl.text.trim();
+      final d = driverCtrl.text.trim();
+      try {
+        await _supabase.from('sales').update({
+          'customer_phone_walkin': p,
+          'delivery_address': a,
+          'driver_info': d,
+        }).eq('invoice_number', invoiceNo);
+
+        await _upsertBuyerDirectory(name: rawBuyerName, phone: p, address: a);
+        _loadInitialData();
+      } catch (_) {}
+    }
+
+    showModalBottomSheet(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.check_circle, color: Colors.green),
-            SizedBox(width: 8),
-            Text('Transaksi Berhasil!'),
-          ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: false,
+      enableDrag: false,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          left: 18,
+          right: 18,
+          top: 18,
         ),
-        content: SingleChildScrollView(
+        child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('No. Faktur: $invoiceNo', style: const TextStyle(fontWeight: FontWeight.bold)),
-              Text('Total: ${_rp.format(total)}'),
-              if (remainingDebt > 0)
-                Text('Sisa Bon Proyek: ${_rp.format(remainingDebt)}', style: const TextStyle(color: Colors.red)),
-              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(Icons.check_circle, color: Colors.green, size: 28),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Transaksi Berhasil!', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                        Text('$invoiceNo • ${_rp.format(total)}',
+                            style: const TextStyle(fontSize: 13, color: Colors.black87)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (remainingDebt > 0) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Sisa Bon Proyek: ${_rp.format(remainingDebt)}',
+                  style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                ),
+              ],
+              const Divider(height: 20),
               TextField(
                 controller: phoneCtrl,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Nomor WhatsApp Pembeli', hintText: '0812xxxx'),
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Nomor WhatsApp Pembeli',
+                  hintText: '0812xxxx',
+                  prefixIcon: Icon(Icons.phone_android),
+                ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               TextField(
                 controller: addressCtrl,
-                decoration: const InputDecoration(labelText: 'Alamat Kirim Proyek (Untuk Surat Jalan)'),
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Alamat Kirim Pembeli / Proyek',
+                  hintText: 'Contoh: Jl. Mastrip No. 12',
+                  prefixIcon: Icon(Icons.location_on),
+                ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               TextField(
                 controller: driverCtrl,
-                decoration: const InputDecoration(labelText: 'Nama Sopir / Plat Kendaraan (Opsional)'),
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Sopir / Plat Kendaraan',
+                  hintText: 'Contoh: Pak Slamet - P 8912 AB',
+                  prefixIcon: Icon(Icons.local_shipping),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.receipt, size: 18),
+                      label: const Text('Struk 80mm'),
+                      onPressed: () async {
+                        await persistPostSaleMeta();
+                        await PrintService.printInvoice(
+                          invoiceNo: invoiceNo,
+                          customerName: customerName,
+                          items: items,
+                          total: total,
+                          paid: paid,
+                          remainingDebt: remainingDebt,
+                          isThermal80: true,
+                          driverOrPlate: driverCtrl.text.trim(),
+                          deliveryAddress: addressCtrl.text.trim(),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.picture_as_pdf, size: 18),
+                      label: const Text('Faktur A4'),
+                      onPressed: () async {
+                        await persistPostSaleMeta();
+                        await PrintService.printInvoice(
+                          invoiceNo: invoiceNo,
+                          customerName: customerName,
+                          items: items,
+                          total: total,
+                          paid: paid,
+                          remainingDebt: remainingDebt,
+                          isThermal80: false,
+                          driverOrPlate: driverCtrl.text.trim(),
+                          deliveryAddress: addressCtrl.text.trim(),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.local_shipping, size: 18),
+                      label: const Text('Surat Jalan'),
+                      onPressed: () async {
+                        await persistPostSaleMeta();
+                        await PrintService.printDeliveryNote(
+                          invoiceNo: invoiceNo,
+                          customerName: customerName,
+                          deliveryAddress: addressCtrl.text.trim(),
+                          driverOrPlate: driverCtrl.text.trim(),
+                          items: items,
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                      icon: const Icon(Icons.send, size: 18),
+                      label: const Text('Kirim WA'),
+                      onPressed: () async {
+                        await persistPostSaleMeta();
+                        if (phoneCtrl.text.trim().isNotEmpty) {
+                          await WhatsAppService.sendInvoice(
+                            phone: phoneCtrl.text.trim(),
+                            invoiceNo: invoiceNo,
+                            customerName: customerName,
+                            items: items,
+                            total: total,
+                            paid: paid,
+                            remainingDebt: remainingDebt,
+                            paymentMethod: paymentMethod,
+                            driverOrPlate: driverCtrl.text.trim(),
+                            deliveryAddress: addressCtrl.text.trim(),
+                          );
+                        } else if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Isi Nomor WhatsApp Pembeli terlebih dahulu.')),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A)),
+                onPressed: () async {
+                  await persistPostSaleMeta();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: const Text('Selesai & Tutup'),
               ),
             ],
           ),
         ),
-        actions: [
-          OutlinedButton.icon(
-            icon: const Icon(Icons.receipt),
-            label: const Text('Struk 80mm'),
-            onPressed: () => PrintService.printInvoice(
-              invoiceNo: invoiceNo,
-              customerName: customerName,
-              items: items,
-              total: total,
-              paid: paid,
-              remainingDebt: remainingDebt,
-              isThermal80: true,
-            ),
-          ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.picture_as_pdf),
-            label: const Text('Faktur A4'),
-            onPressed: () => PrintService.printInvoice(
-              invoiceNo: invoiceNo,
-              customerName: customerName,
-              items: items,
-              total: total,
-              paid: paid,
-              remainingDebt: remainingDebt,
-              isThermal80: false,
-            ),
-          ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.local_shipping),
-            label: const Text('Surat Jalan'),
-            onPressed: () => PrintService.printDeliveryNote(
-              invoiceNo: invoiceNo,
-              customerName: customerName,
-              deliveryAddress: addressCtrl.text.trim(),
-              driverOrPlate: driverCtrl.text.trim(),
-              items: items,
-            ),
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
-            icon: const Icon(Icons.send),
-            label: const Text('Kirim WA'),
-            onPressed: () {
-              if (phoneCtrl.text.trim().isNotEmpty) {
-                WhatsAppService.sendInvoice(
-                  phone: phoneCtrl.text.trim(),
-                  invoiceNo: invoiceNo,
-                  customerName: customerName,
-                  items: items,
-                  total: total,
-                  paid: paid,
-                  remainingDebt: remainingDebt,
-                  paymentMethod: paymentMethod,
-                );
-              }
-            },
-          ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Selesai')),
-        ],
       ),
     );
   }
@@ -464,7 +855,7 @@ class _PosScreenState extends State<PosScreen> {
       children: [
         DropdownButtonFormField<String>(
           value: _paymentMethod,
-          decoration: const InputDecoration(labelText: 'Metode Pembayaran'),
+          decoration: const InputDecoration(labelText: 'Metode Pembayaran', isDense: true),
           items: const [
             DropdownMenuItem(value: 'tunai', child: Text('Tunai (Cash)')),
             DropdownMenuItem(value: 'transfer', child: Text('Transfer Bank / QRIS')),
@@ -485,14 +876,22 @@ class _PosScreenState extends State<PosScreen> {
         if (_paymentMethod == 'bon_piutang') ...[
           DropdownButtonFormField<String>(
             value: _selectedCustomerId,
-            decoration: const InputDecoration(labelText: 'Pilih Pelanggan Proyek'),
+            decoration: const InputDecoration(labelText: 'Pilih Pelanggan Proyek', isDense: true),
             items: _customers
                 .map((c) => DropdownMenuItem(
                       value: c['id'].toString(),
                       child: Text('${c['name']} - ${c['project_name'] ?? 'Umum'}'),
                     ))
                 .toList(),
-            onChanged: (v) => setState(() => _selectedCustomerId = v),
+            onChanged: (v) {
+              setState(() {
+                _selectedCustomerId = v;
+                final cust = _customers.firstWhere((c) => c['id'].toString() == v, orElse: () => {});
+                if (cust.isNotEmpty) {
+                  _walkinAddressCtrl.text = (cust['address'] ?? cust['project_name'] ?? '').toString();
+                }
+              });
+            },
           ),
           const SizedBox(height: 8),
           Row(
@@ -501,7 +900,7 @@ class _PosScreenState extends State<PosScreen> {
                 child: TextField(
                   controller: _paidCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'DP / Dibayar Awal (Rp)'),
+                  decoration: const InputDecoration(labelText: 'DP / Dibayar Awal (Rp)', isDense: true),
                 ),
               ),
               const SizedBox(width: 8),
@@ -524,23 +923,55 @@ class _PosScreenState extends State<PosScreen> {
           Row(
             children: [
               Expanded(
+                flex: 5,
                 child: TextField(
                   controller: _walkinNameCtrl,
-                  decoration: const InputDecoration(labelText: 'Nama Pembeli'),
+                  onChanged: _onWalkinNameChanged,
+                  decoration: InputDecoration(
+                    labelText: 'Nama Pembeli',
+                    isDense: true,
+                    suffixIcon: IconButton(
+                      tooltip: 'Pilih Pembeli Lama',
+                      icon: const Icon(Icons.contacts, size: 18),
+                      onPressed: _showSavedBuyersPicker,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
+                flex: 5,
                 child: TextField(
                   controller: _walkinPhoneCtrl,
                   keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'No. WA (Opsional)'),
+                  onChanged: _onWalkinPhoneChanged,
+                  decoration: const InputDecoration(
+                    labelText: 'No. WA Pembeli',
+                    hintText: '0812xxxx',
+                    isDense: true,
+                  ),
                 ),
               ),
             ],
           ),
+          if (_matchedBuyerHint != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  const Icon(Icons.verified, size: 14, color: Colors.green),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      _matchedBuyerHint!,
+                      style: TextStyle(fontSize: 11.5, color: Colors.green.shade800, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
-        const Divider(),
+        const Divider(height: 14),
         Expanded(
           child: _cart.isEmpty
               ? const Center(child: Text('Keranjang belanja kosong'))
@@ -647,9 +1078,18 @@ class _PosScreenState extends State<PosScreen> {
                                   onPressed: () => _updateItemQty(idx, currentQty + 1),
                                 ),
                                 const SizedBox(width: 8),
-                                Text(
-                                  '${item['unit']} (@ ${_rp.format(item['sell_price'])})',
-                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: _isOwner ? () => _showEditCartItemPriceDialog(idx) : null,
+                                    child: Text(
+                                      '${item['unit']} (@ ${_rp.format(item['sell_price'])})${_isOwner ? ' ✎' : ''}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: _isOwner ? Colors.blue.shade800 : Colors.grey,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -664,7 +1104,7 @@ class _PosScreenState extends State<PosScreen> {
           TextField(
             controller: _discountCtrl,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Diskon Khusus Owner (Rp)'),
+            decoration: const InputDecoration(labelText: 'Diskon Khusus Owner (Rp)', isDense: true),
             onChanged: (_) => setState(() => _syncPaidAmount()),
           ),
         const SizedBox(height: 8),
