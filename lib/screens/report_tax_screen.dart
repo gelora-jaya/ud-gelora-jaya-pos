@@ -29,11 +29,16 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
 
   List<JsonMap> _sales = [];
   List<JsonMap> _topProducts = [];
+  List<JsonMap> _expenses = [];
+  List<JsonMap> _driverSummaries = [];
+
   double _grossRevenue = 0;
   double _totalDiscount = 0;
   double _netRevenue = 0;
   double _totalCogs = 0;
   double _grossProfit = 0;
+  double _totalExpenses = 0;
+  double _netRealProfit = 0;
   double _pphFinalUmkm = 0;
   double _newDebtIssued = 0;
 
@@ -82,13 +87,26 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
     if (!silent && mounted) setState(() => _loading = true);
     try {
       final range = _getRange();
+      final startUtc = range.start.toUtc().toIso8601String();
+      final endUtc = range.end.toUtc().toIso8601String();
 
       final salesData = await _supabase
           .from('sales')
           .select('*, sale_items(*, products(unit, stock_display, stock_warehouse))')
-          .gte('created_at', range.start.toUtc().toIso8601String())
-          .lt('created_at', range.end.toUtc().toIso8601String())
+          .gte('created_at', startUtc)
+          .lt('created_at', endUtc)
           .order('created_at', ascending: false);
+
+      List<JsonMap> expenseRows = [];
+      try {
+        final expData = await _supabase
+            .from('store_expenses')
+            .select()
+            .gte('created_at', startUtc)
+            .lt('created_at', endUtc)
+            .order('created_at', ascending: false);
+        expenseRows = List<JsonMap>.from(expData);
+      } catch (_) {}
 
       double gross = 0;
       double disc = 0;
@@ -97,12 +115,33 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
       double debt = 0;
 
       final Map<String, JsonMap> productSummary = {};
+      final Map<String, JsonMap> driverMap = {};
 
       for (var s in salesData) {
         gross += (s['subtotal'] as num).toDouble();
         disc += (s['discount'] as num).toDouble();
         net += (s['total_amount'] as num).toDouble();
         debt += (s['remaining_debt'] as num).toDouble();
+
+        final driverRaw = (s['driver_info'] ?? '').toString().trim();
+        if (driverRaw.isNotEmpty) {
+          final dKey = driverRaw.toLowerCase();
+          if (!driverMap.containsKey(dKey)) {
+            driverMap[dKey] = {
+              'driver_name': driverRaw,
+              'trip_count': 0,
+              'total_value': 0.0,
+              'routes': <String>[],
+            };
+          }
+          driverMap[dKey]!['trip_count'] = (driverMap[dKey]!['trip_count'] as int) + 1;
+          driverMap[dKey]!['total_value'] =
+              (driverMap[dKey]!['total_value'] as double) + (s['total_amount'] as num).toDouble();
+          final addr = (s['delivery_address'] ?? '').toString().trim();
+          final client = (s['customer_name_walkin'] ?? 'Pembeli').toString();
+          (driverMap[dKey]!['routes'] as List<String>)
+              .add('${s['invoice_number']} • $client${addr.isNotEmpty ? ' ($addr)' : ''}');
+        }
 
         final items = s['sale_items'] as List? ?? [];
         for (var it in items) {
@@ -134,18 +173,32 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
         }
       }
 
+      double expTotal = 0;
+      for (var ex in expenseRows) {
+        expTotal += (ex['amount'] as num).toDouble();
+      }
+
       final sortedProducts = productSummary.values.toList()
         ..sort((a, b) => (b['total_qty'] as double).compareTo(a['total_qty'] as double));
+
+      final sortedDrivers = driverMap.values.toList()
+        ..sort((a, b) => (b['trip_count'] as int).compareTo(a['trip_count'] as int));
+
+      final gProfit = net - cogs;
 
       if (mounted) {
         setState(() {
           _sales = List<JsonMap>.from(salesData);
           _topProducts = sortedProducts;
+          _expenses = expenseRows;
+          _driverSummaries = sortedDrivers;
           _grossRevenue = gross;
           _totalDiscount = disc;
           _netRevenue = net;
           _totalCogs = cogs;
-          _grossProfit = net - cogs;
+          _grossProfit = gProfit;
+          _totalExpenses = expTotal;
+          _netRealProfit = gProfit - expTotal;
           _pphFinalUmkm = net * 0.005;
           _newDebtIssued = debt;
           _loading = false;
@@ -154,6 +207,106 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _showAddExpenseSheet() {
+    String category = 'Solar / BBM Armada';
+    final descCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    final personCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            left: 16,
+            right: 16,
+            top: 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.money_off, color: Colors.brown),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Catat Pengeluaran Operasional Toko',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    ),
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: category,
+                  decoration: const InputDecoration(labelText: 'Kategori Pengeluaran'),
+                  items: const [
+                    DropdownMenuItem(value: 'Solar / BBM Armada', child: Text('Solar / BBM Armada')),
+                    DropdownMenuItem(value: 'Ongkos Kuli / Bongkar Muat', child: Text('Ongkos Kuli / Bongkar Muat')),
+                    DropdownMenuItem(value: 'Gaji / Kasbon Karyawan', child: Text('Gaji / Kasbon Karyawan')),
+                    DropdownMenuItem(value: 'Listrik, Air & Internet', child: Text('Listrik, Air & Internet')),
+                    DropdownMenuItem(value: 'Perlengkapan Toko', child: Text('Perlengkapan Toko (Plastik/Rafia/ATK)')),
+                    DropdownMenuItem(value: 'Lain-lain', child: Text('Lain-lain')),
+                  ],
+                  onChanged: (v) => setSheet(() => category = v!),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: descCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Keterangan Rincian',
+                    hintText: 'Contoh: Solar Truk Engkel kirim semen',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Nominal Biaya (Rp)'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: personCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Sopir / Karyawan Terkait (Opsional)',
+                    hintText: 'Contoh: Pak Slamet',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.brown.shade700),
+                  icon: const Icon(Icons.check),
+                  label: const Text('Simpan Pengeluaran'),
+                  onPressed: () async {
+                    final amt = double.tryParse(amountCtrl.text) ?? 0;
+                    if (amt <= 0 || descCtrl.text.trim().isEmpty) return;
+
+                    await _supabase.from('store_expenses').insert({
+                      'category': category,
+                      'description': descCtrl.text.trim(),
+                      'amount': amt,
+                      'driver_or_staff': personCtrl.text.trim(),
+                      'created_by': _supabase.auth.currentUser?.id,
+                    });
+
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    _fetchReport(silent: true);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showInvoiceDetailSheet(JsonMap sale) {
@@ -450,6 +603,8 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
           pw.Bullet(text: 'Omzet Neto (Dasar Pengenaan Pajak): ${_rp.format(_netRevenue)}'),
           pw.Bullet(text: 'Total Modal Barang (HPP): ${_rp.format(_totalCogs)}'),
           pw.Bullet(text: 'Laba Kotor: ${_rp.format(_grossProfit)}'),
+          pw.Bullet(text: 'Biaya Operasional Toko: ${_rp.format(_totalExpenses)}'),
+          pw.Bullet(text: 'Laba Bersih Riil: ${_rp.format(_netRealProfit)}'),
           pw.Bullet(text: 'Estimasi PPh Final UMKM 0,5% (PP 55/2022): ${_rp.format(_pphFinalUmkm)}'),
           pw.Bullet(text: 'Piutang Bon Baru Periode Ini: ${_rp.format(_newDebtIssued)}'),
           pw.SizedBox(height: 14),
@@ -464,6 +619,20 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
               _rp.format(p['total_sales']),
             ]).toList(),
           ),
+          if (_expenses.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            pw.Text('Buku Kas Pengeluaran Operasional (${_expenses.length} Catatan):', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headers: ['Tanggal', 'Kategori', 'Keterangan', 'Nominal'],
+              data: _expenses.map((ex) => [
+                DateFormat('dd/MM/yy HH:mm').format(DateTime.parse(ex['created_at']).toLocal()),
+                ex['category'] ?? '-',
+                ex['description'] ?? '-',
+                _rp.format(ex['amount']),
+              ]).toList(),
+            ),
+          ],
           pw.SizedBox(height: 14),
           pw.Text('Rincian Transaksi (${_sales.length} Faktur):', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 6),
@@ -543,6 +712,12 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
                 },
               ),
               FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Colors.brown.shade700),
+                onPressed: _showAddExpenseSheet,
+                icon: const Icon(Icons.money_off, size: 18),
+                label: const Text('+ Pengeluaran'),
+              ),
+              FilledButton.icon(
                 onPressed: _exportPdfReport,
                 icon: const Icon(Icons.picture_as_pdf, size: 18),
                 label: const Text('PDF Pajak'),
@@ -562,15 +737,21 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
               child: ListView(
                 children: [
                   GridView.count(
-                    crossAxisCount: isWide ? 4 : 2,
+                    crossAxisCount: isWide ? 3 : 2,
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    childAspectRatio: isWide ? 2.1 : 1.75,
+                    childAspectRatio: isWide ? 2.2 : 1.75,
                     crossAxisSpacing: 8,
                     mainAxisSpacing: 8,
                     children: [
                       _statCard('Omzet Neto (DPP)', _rp.format(_netRevenue), Colors.blue.shade800),
                       _statCard('Laba Kotor', _rp.format(_grossProfit), Colors.green.shade800),
+                      _statCard('Biaya Operasional', _rp.format(_totalExpenses), Colors.brown.shade700),
+                      _statCard(
+                        'Laba Bersih Riil',
+                        _rp.format(_netRealProfit),
+                        _netRealProfit >= 0 ? Colors.teal.shade800 : Colors.red.shade800,
+                      ),
                       _statCard('PPh UMKM (0,5%)', _rp.format(_pphFinalUmkm), Colors.orange.shade900),
                       _statCard('Piutang Bon Baru', _rp.format(_newDebtIssued), Colors.red.shade800),
                     ],
@@ -613,6 +794,77 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
                                     Text('Laba ${_rp.format(p['total_profit'])}',
                                         style: TextStyle(fontSize: 11, color: Colors.green.shade800)),
                                   ],
+                                ),
+                              );
+                            }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Card(
+                    child: ExpansionTile(
+                      leading: const Icon(Icons.local_shipping, color: Colors.indigo),
+                      title: Text(
+                        'Rekap Ritase Pengiriman & Sopir (${_driverSummaries.length} Armada)',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                      subtitle: const Text('Total rit jalan & tujuan kirim per sopir/kendaraan',
+                          style: TextStyle(fontSize: 12)),
+                      children: _driverSummaries.isEmpty
+                          ? [
+                              const Padding(
+                                padding: EdgeInsets.all(14),
+                                child: Text('Belum ada pengiriman dengan data sopir pada periode ini.'),
+                              )
+                            ]
+                          : _driverSummaries.map((d) {
+                              final routes = d['routes'] as List<String>;
+                              return ListTile(
+                                title: Text(
+                                  '${d['driver_name']} — ${d['trip_count']} Rit Kirim',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                subtitle: Text(
+                                  'Total Muatan: ${_rp.format(d['total_value'])}\n${routes.join('\n')}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                isThreeLine: true,
+                              );
+                            }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Card(
+                    child: ExpansionTile(
+                      leading: const Icon(Icons.account_balance_wallet, color: Colors.brown),
+                      title: Text(
+                        'Buku Kas Pengeluaran Operasional (${_expenses.length} Catatan)',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                      subtitle: Text('Total Biaya: ${_rp.format(_totalExpenses)}',
+                          style: const TextStyle(fontSize: 12)),
+                      children: _expenses.isEmpty
+                          ? [
+                              const Padding(
+                                padding: EdgeInsets.all(14),
+                                child: Text('Belum ada pengeluaran operasional dicatat pada periode ini.'),
+                              )
+                            ]
+                          : _expenses.map((ex) {
+                              final dt = DateFormat('dd/MM HH:mm').format(DateTime.parse(ex['created_at']).toLocal());
+                              final person = (ex['driver_or_staff'] ?? '').toString().trim();
+                              return ListTile(
+                                dense: true,
+                                title: Text('${ex['category']} • ${_rp.format(ex['amount'])}',
+                                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: Text(
+                                  '${ex['description']}${person.isNotEmpty ? ' ($person)' : ''} • $dt',
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                  onPressed: () async {
+                                    await _supabase.from('store_expenses').delete().eq('id', ex['id']);
+                                    _fetchReport(silent: true);
+                                  },
                                 ),
                               );
                             }).toList(),
