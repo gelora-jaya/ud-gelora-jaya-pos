@@ -165,94 +165,143 @@ class _DebtScreenState extends State<DebtScreen> {
   @override
   Widget build(BuildContext context) {
     final totalAllDebt = _customers.fold<double>(0, (sum, c) => sum + ((c['total_debt'] as num?)?.toDouble() ?? 0));
+    final isWide = MediaQuery.of(context).size.width >= 680;
+
+    final summaryInfo = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Total Piutang Proyek Beredar', style: TextStyle(fontSize: 13, color: Colors.black87)),
+        const SizedBox(height: 4),
+        Text(
+          _rp.format(totalAllDebt),
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.red),
+        ),
+      ],
+    );
+
+    final actionButtons = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          icon: const Icon(Icons.assignment_return, color: Colors.teal, size: 18),
+          label: const Text('Retur Sisa Proyek'),
+          onPressed: () => showDialog(
+            context: context,
+            builder: (_) => ProjectReturnDialog(onSuccess: () => _loadCustomers(silent: true)),
+          ),
+        ),
+        FilledButton.icon(
+          onPressed: _showAddCustomerDialog,
+          icon: const Icon(Icons.person_add, size: 18),
+          label: const Text('Klien Proyek Baru'),
+        ),
+      ],
+    );
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         children: [
           Card(
             color: Colors.amber.shade50,
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              child: isWide
+                  ? Row(
                       children: [
-                        const Text('Total Piutang Proyek Beredar', style: TextStyle(fontSize: 13)),
-                        Text(_rp.format(totalAllDebt), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.red)),
+                        Expanded(child: summaryInfo),
+                        const SizedBox(width: 12),
+                        actionButtons,
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        summaryInfo,
+                        const SizedBox(height: 12),
+                        actionButtons,
                       ],
                     ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.assignment_return, color: Colors.teal),
-                        label: const Text('Retur Sisa Proyek'),
-                        onPressed: () => showDialog(
-                          context: context,
-                          builder: (_) => ProjectReturnDialog(onSuccess: () => _loadCustomers(silent: true)),
-                        ),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _showAddCustomerDialog,
-                        icon: const Icon(Icons.person_add),
-                        label: const Text('Klien Proyek Baru'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
             ),
           ),
           const SizedBox(height: 12),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : ListView.builder(
-                    itemCount: _customers.length,
-                    itemBuilder: (ctx, i) {
-                      final c = _customers[i];
-                      final debt = (c['total_debt'] as num?)?.toDouble() ?? 0;
-                      return Card(
-                        child: ListTile(
-                          title: Text('${c['name']} (${c['project_name'] ?? 'Proyek'})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('WA: ${c['phone']}  •  Sisa Bon: ${_rp.format(debt)}'),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Retur Material Sisa Proyek',
-                                icon: const Icon(Icons.assignment_return, color: Colors.teal),
-                                onPressed: () => showDialog(
-                                  context: context,
-                                  builder: (_) => ProjectReturnDialog(
-                                    initialCustomerId: c['id'].toString(),
-                                    onSuccess: () => _loadCustomers(silent: true),
+                : _customers.isEmpty
+                    ? const Center(child: Text('Belum ada data pelanggan proyek. Ketuk "Klien Proyek Baru".'))
+                    : ListView.builder(
+                        itemCount: _customers.length,
+                        itemBuilder: (ctx, i) {
+                          final c = _customers[i];
+                          final debt = (c['total_debt'] as num?)?.toDouble() ?? 0;
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${c['name']} (${c['project_name'] ?? 'Proyek'})',
+                                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                      if (debt <= 0)
+                                        const Chip(
+                                          label: Text('LUNAS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                    ],
                                   ),
-                                ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'WA: ${c['phone'] ?? '-'}  •  Sisa Bon: ${_rp.format(debt)}',
+                                    style: TextStyle(
+                                      color: debt > 0 ? Colors.red.shade800 : Colors.grey.shade700,
+                                      fontWeight: debt > 0 ? FontWeight.w600 : FontWeight.normal,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        icon: const Icon(Icons.assignment_return, color: Colors.teal, size: 16),
+                                        label: const Text('Retur Barang'),
+                                        onPressed: () => showDialog(
+                                          context: context,
+                                          builder: (_) => ProjectReturnDialog(
+                                            initialCustomerId: c['id'].toString(),
+                                            onSuccess: () => _loadCustomers(silent: true),
+                                          ),
+                                        ),
+                                      ),
+                                      if (debt > 0) ...[
+                                        OutlinedButton.icon(
+                                          icon: const Icon(Icons.send, color: Colors.green, size: 16),
+                                          label: const Text('Tagih WA'),
+                                          onPressed: () => _sendWhatsAppReminder(c),
+                                        ),
+                                        FilledButton.icon(
+                                          icon: const Icon(Icons.payments, size: 16),
+                                          label: const Text('Bayar Bon'),
+                                          onPressed: () => _showPayDebtDialog(c),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ],
                               ),
-                              if (debt > 0) ...[
-                                IconButton(
-                                  tooltip: 'Tagih via WhatsApp',
-                                  icon: const Icon(Icons.send, color: Colors.green),
-                                  onPressed: () => _sendWhatsAppReminder(c),
-                                ),
-                                FilledButton(
-                                  onPressed: () => _showPayDebtDialog(c),
-                                  child: const Text('Bayar Bon'),
-                                ),
-                              ] else
-                                const Chip(label: Text('LUNAS')),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                            ),
+                          );
+                        },
+                      ),
           ),
         ],
       ),
