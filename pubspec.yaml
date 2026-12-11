@@ -1,0 +1,23 @@
+name: ud_gelora_jaya
+description: Sistem Manajemen & Kasir Toko Bangunan UD GELORA JAYA
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.6.0
+  mobile_scanner: ^5.2.3
+  barcode_widget: ^2.0.4
+  pdf: ^3.11.1
+  printing: ^5.13.3
+  http: ^1.2.2
+  geolocator: ^13.0.1
+  url_launcher: ^6.3.0
+  intl: ^0.19.0
+
+flutter:
+  uses-material-design: true
