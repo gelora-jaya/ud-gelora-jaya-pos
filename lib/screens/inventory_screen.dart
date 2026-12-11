@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class InventoryScreen extends StatefulWidget {
-  final Map<String, dynamic> profile;
+  final JsonMap profile;
   const InventoryScreen({super.key, required this.profile});
 
   @override
@@ -15,8 +17,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
   final _supabase = Supabase.instance.client;
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
-  List> _products = [];
-  List> _suppliers = [];
+  List<JsonMap> _products = [];
+  List<JsonMap> _suppliers = [];
   bool _loading = true;
 
   bool get _isOwner => widget.profile['role'] == 'owner';
@@ -33,8 +35,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final supp = await _supabase.from('suppliers').select().order('name');
     if (mounted) {
       setState(() {
-        _products = List>.from(prod);
-        _suppliers = List>.from(supp);
+        _products = List<JsonMap>.from(prod);
+        _suppliers = List<JsonMap>.from(supp);
         _loading = false;
       });
     }
@@ -110,7 +112,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  void _showTransferStockDialog(Map<String, dynamic> product) {
+  void _showTransferStockDialog(JsonMap product) {
     final qtyCtrl = TextEditingController(text: '1');
     String direction = 'gudang_to_display';
 
