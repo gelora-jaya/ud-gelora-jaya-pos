@@ -38,7 +38,7 @@ class UdGeloraJayaApp extends StatelessWidget {
           foregroundColor: Colors.white,
           elevation: 1,
         ),
-        cardTheme: CardThemeData(
+        cardTheme: CardTheme(
           elevation: 1,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
