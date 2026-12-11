@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/sync_offline_service.dart';
 import '../widgets/project_return_dialog.dart';
 
 typedef JsonMap = Map<String, dynamic>;
@@ -25,14 +26,25 @@ class _DebtScreenState extends State<DebtScreen> {
   void initState() {
     super.initState();
     _loadCustomers();
+    SyncOfflineService.syncTick.addListener(_onAutoSync);
   }
 
-  Future<void> _loadCustomers() async {
-    setState(() => _loading = true);
-    final data = await _supabase.from('customers').select().order('total_debt', ascending: false);
+  @override
+  void dispose() {
+    SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    super.dispose();
+  }
+
+  void _onAutoSync() {
+    _loadCustomers(silent: true);
+  }
+
+  Future<void> _loadCustomers({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loading = true);
+    final data = await SyncOfflineService.getCustomers(orderByDebt: true);
     if (mounted) {
       setState(() {
-        _customers = List<JsonMap>.from(data);
+        _customers = data;
         _loading = false;
       });
     }
@@ -77,7 +89,7 @@ class _DebtScreenState extends State<DebtScreen> {
                 'credit_limit': double.tryParse(limitCtrl.text) ?? 0,
               });
               if (ctx.mounted) Navigator.pop(ctx);
-              _loadCustomers();
+              _loadCustomers(silent: true);
             },
             child: const Text('Simpan'),
           ),
@@ -114,17 +126,21 @@ class _DebtScreenState extends State<DebtScreen> {
               final oldDebt = (customer['total_debt'] as num).toDouble();
               final newDebt = (oldDebt - pay).clamp(0.0, double.infinity);
 
-              await _supabase.from('debt_payments').insert({
+              final offline = await SyncOfflineService.runOrQueue('debt_payment', {
                 'customer_id': customer['id'],
                 'amount_paid': pay,
+                'new_debt': newDebt,
                 'received_by': widget.profile['id'],
                 'notes': noteCtrl.text.trim(),
               });
 
-              await _supabase.from('customers').update({'total_debt': newDebt}).eq('id', customer['id']);
-
               if (ctx.mounted) Navigator.pop(ctx);
-              _loadCustomers();
+              if (offline && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Offline: Pembayaran bon dicatat & otomatis terkirim saat online.'), backgroundColor: Colors.orange),
+                );
+              }
+              _loadCustomers(silent: true);
             },
             child: const Text('Catat Pembayaran'),
           ),
@@ -178,7 +194,7 @@ class _DebtScreenState extends State<DebtScreen> {
                         label: const Text('Retur Sisa Proyek'),
                         onPressed: () => showDialog(
                           context: context,
-                          builder: (_) => ProjectReturnDialog(onSuccess: _loadCustomers),
+                          builder: (_) => ProjectReturnDialog(onSuccess: () => _loadCustomers(silent: true)),
                         ),
                       ),
                       FilledButton.icon(
@@ -215,7 +231,7 @@ class _DebtScreenState extends State<DebtScreen> {
                                   context: context,
                                   builder: (_) => ProjectReturnDialog(
                                     initialCustomerId: c['id'].toString(),
-                                    onSuccess: _loadCustomers,
+                                    onSuccess: () => _loadCustomers(silent: true),
                                   ),
                                 ),
                               ),
