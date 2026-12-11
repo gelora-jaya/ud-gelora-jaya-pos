@@ -7,6 +7,8 @@ import 'package:printing/printing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class ReportTaxScreen extends StatefulWidget {
   const ReportTaxScreen({super.key});
 
@@ -22,7 +24,7 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
   DateTime _anchorDate = DateTime.now();
   bool _loading = true;
 
-  List> _sales = [];
+  List<JsonMap> _sales = [];
   double _grossRevenue = 0;
   double _totalDiscount = 0;
   double _netRevenue = 0;
@@ -87,7 +89,7 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
 
     if (mounted) {
       setState(() {
-        _sales = List>.from(salesData);
+        _sales = List<JsonMap>.from(salesData);
         _grossRevenue = gross;
         _totalDiscount = disc;
         _netRevenue = net;
