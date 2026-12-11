@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/sync_offline_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -37,6 +38,17 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
   void initState() {
     super.initState();
     _fetchReport();
+    SyncOfflineService.syncTick.addListener(_onAutoSync);
+  }
+
+  @override
+  void dispose() {
+    SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    super.dispose();
+  }
+
+  void _onAutoSync() {
+    _fetchReport(silent: true);
   }
 
   DateTimeRange _getRange() {
@@ -58,47 +70,51 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
     }
   }
 
-  Future<void> _fetchReport() async {
-    setState(() => _loading = true);
-    final range = _getRange();
+  Future<void> _fetchReport({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loading = true);
+    try {
+      final range = _getRange();
 
-    final salesData = await _supabase
-        .from('sales')
-        .select('*, sale_items(*)')
-        .gte('created_at', range.start.toIso8601String())
-        .lt('created_at', range.end.toIso8601String())
-        .order('created_at', ascending: false);
+      final salesData = await _supabase
+          .from('sales')
+          .select('*, sale_items(*)')
+          .gte('created_at', range.start.toIso8601String())
+          .lt('created_at', range.end.toIso8601String())
+          .order('created_at', ascending: false);
 
-    double gross = 0;
-    double disc = 0;
-    double net = 0;
-    double cogs = 0;
-    double debt = 0;
+      double gross = 0;
+      double disc = 0;
+      double net = 0;
+      double cogs = 0;
+      double debt = 0;
 
-    for (var s in salesData) {
-      gross += (s['subtotal'] as num).toDouble();
-      disc += (s['discount'] as num).toDouble();
-      net += (s['total_amount'] as num).toDouble();
-      debt += (s['remaining_debt'] as num).toDouble();
+      for (var s in salesData) {
+        gross += (s['subtotal'] as num).toDouble();
+        disc += (s['discount'] as num).toDouble();
+        net += (s['total_amount'] as num).toDouble();
+        debt += (s['remaining_debt'] as num).toDouble();
 
-      final items = s['sale_items'] as List? ?? [];
-      for (var it in items) {
-        cogs += (it['cost_price_snapshot'] as num).toDouble() * (it['qty'] as num).toDouble();
+        final items = s['sale_items'] as List? ?? [];
+        for (var it in items) {
+          cogs += (it['cost_price_snapshot'] as num).toDouble() * (it['qty'] as num).toDouble();
+        }
       }
-    }
 
-    if (mounted) {
-      setState(() {
-        _sales = List<JsonMap>.from(salesData);
-        _grossRevenue = gross;
-        _totalDiscount = disc;
-        _netRevenue = net;
-        _totalCogs = cogs;
-        _grossProfit = net - cogs;
-        _pphFinalUmkm = net * 0.005;
-        _newDebtIssued = debt;
-        _loading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _sales = List<JsonMap>.from(salesData);
+          _grossRevenue = gross;
+          _totalDiscount = disc;
+          _netRevenue = net;
+          _totalCogs = cogs;
+          _grossProfit = net - cogs;
+          _pphFinalUmkm = net * 0.005;
+          _newDebtIssued = debt;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
