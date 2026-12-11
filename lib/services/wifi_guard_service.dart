@@ -3,6 +3,8 @@ import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class WifiGuardService {
   static final _supabase = Supabase.instance.client;
 
@@ -18,7 +20,7 @@ class WifiGuardService {
     return null;
   }
 
-  static Future> verifyAccess(String role) async {
+  static Future<JsonMap> verifyAccess(String role) async {
     if (role == 'owner') {
       final currentIp = await getCurrentPublicIp();
       final settings = await _supabase.from('store_settings').select().eq('id', 1).single();
