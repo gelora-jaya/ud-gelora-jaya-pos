@@ -300,20 +300,21 @@ class _InventoryScreenState extends State<InventoryScreen> {
       body: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Wrap(
-              spacing: 10,
+              spacing: 8,
               runSpacing: 8,
               children: [
                 FilledButton.icon(
                   onPressed: _showAddProductDialog,
-                  icon: const Icon(Icons.add_box),
+                  icon: const Icon(Icons.add_box, size: 18),
                   label: const Text('Barang Baru'),
                 ),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700),
                   onPressed: _showSupplierPurchaseDialog,
-                  icon: const Icon(Icons.local_shipping),
+                  icon: const Icon(Icons.local_shipping, size: 18),
                   label: const Text('Barang Masuk Supplier'),
                 ),
               ],
@@ -327,14 +328,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       itemBuilder: (ctx, i) {
                         final p = _products[i];
                         return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
                           child: ListTile(
                             title: Text(p['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
                             subtitle: Text(
                               'Display: ${p['stock_display']} ${p['unit']}  |  Gudang: ${p['stock_warehouse']} ${p['unit']}'
-                              '${_isOwner ? '  |  HPP: ${_rp.format(p['cost_price'])}' : ''}',
+                              '${_isOwner ? '\nHPP Modal: ${_rp.format(p['cost_price'])}' : ''}',
                             ),
+                            isThreeLine: _isOwner,
                             trailing: OutlinedButton.icon(
-                              icon: const Icon(Icons.swap_horiz, size: 18),
+                              icon: const Icon(Icons.swap_horiz, size: 16),
                               label: const Text('Mutasi'),
                               onPressed: () => _showTransferStockDialog(p),
                             ),
