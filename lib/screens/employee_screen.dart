@@ -3,6 +3,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/wifi_guard_service.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class EmployeeScreen extends StatefulWidget {
   const EmployeeScreen({super.key});
 
@@ -12,8 +14,8 @@ class EmployeeScreen extends StatefulWidget {
 
 class _EmployeeScreenState extends State<EmployeeScreen> {
   final _supabase = Supabase.instance.client;
-  List> _employees = [];
-  Map<String, dynamic>? _storeSettings;
+  List<JsonMap> _employees = [];
+  JsonMap? _storeSettings;
   bool _loading = true;
 
   @override
@@ -28,7 +30,7 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
     final st = await _supabase.from('store_settings').select().eq('id', 1).single();
     if (mounted) {
       setState(() {
-        _employees = List>.from(emp);
+        _employees = List<JsonMap>.from(emp);
         _storeSettings = st;
         _loading = false;
       });
@@ -40,7 +42,7 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
     _loadData();
   }
 
-  Future<void> _deleteEmployee(Map<String, dynamic> emp) async {
+  Future<void> _deleteEmployee(JsonMap emp) async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
