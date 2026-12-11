@@ -3,6 +3,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class PrintService {
   static final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
@@ -14,7 +16,7 @@ class PrintService {
   static Future<void> printInvoice({
     required String invoiceNo,
     required String customerName,
-    required List> items,
+    required List<JsonMap> items,
     required double total,
     required double paid,
     required double remainingDebt,
@@ -167,7 +169,7 @@ class PrintService {
     required String customerName,
     required String deliveryAddress,
     required String driverOrPlate,
-    required List> items,
+    required List<JsonMap> items,
   }) async {
     final doc = pw.Document();
     final nowStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
@@ -225,6 +227,65 @@ class PrintService {
             ],
           ),
         ],
+      ),
+    );
+
+    await Printing.layoutPdf(onLayout: (format) async => doc.save());
+  }
+
+  static Future<void> printBarcodeLabel({
+    String? name,
+    String? productName,
+    String? barcode,
+    String? code,
+    num? price,
+    num? retailPrice,
+    String unit = '',
+  }) async {
+    final doc = pw.Document();
+    final labelName = (name ?? productName ?? 'Barang').trim();
+    final labelCode = (barcode ?? code ?? 'GJ-000000').trim();
+    final labelPrice = (price ?? retailPrice ?? 0).toDouble();
+    final unitSuffix = unit.trim().isNotEmpty ? ' / ${unit.trim()}' : '';
+
+    doc.addPage(
+      pw.Page(
+        pageFormat: const PdfPageFormat(
+          50 * PdfPageFormat.mm,
+          30 * PdfPageFormat.mm,
+          marginAll: 2 * PdfPageFormat.mm,
+        ),
+        build: (ctx) => pw.Column(
+          mainAxisAlignment: pw.MainAxisAlignment.center,
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Text(
+              'UD GELORA JAYA',
+              style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 1),
+            pw.Text(
+              labelName,
+              maxLines: 1,
+              overflow: pw.TextOverflow.clip,
+              style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 2),
+            pw.BarcodeWidget(
+              barcode: pw.Barcode.code128(),
+              data: labelCode.isEmpty ? '000000' : labelCode,
+              width: 38 * PdfPageFormat.mm,
+              height: 10 * PdfPageFormat.mm,
+              drawText: true,
+              textStyle: const pw.TextStyle(fontSize: 6),
+            ),
+            pw.SizedBox(height: 2),
+            pw.Text(
+              '${_rp.format(labelPrice)}$unitSuffix',
+              style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+            ),
+          ],
+        ),
       ),
     );
 
