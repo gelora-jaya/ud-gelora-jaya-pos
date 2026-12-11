@@ -4,8 +4,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../widgets/project_return_dialog.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class DebtScreen extends StatefulWidget {
-  final Map<String, dynamic> profile;
+  final JsonMap profile;
   const DebtScreen({super.key, required this.profile});
 
   @override
@@ -16,7 +18,7 @@ class _DebtScreenState extends State<DebtScreen> {
   final _supabase = Supabase.instance.client;
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
-  List> _customers = [];
+  List<JsonMap> _customers = [];
   bool _loading = true;
 
   @override
@@ -30,7 +32,7 @@ class _DebtScreenState extends State<DebtScreen> {
     final data = await _supabase.from('customers').select().order('total_debt', ascending: false);
     if (mounted) {
       setState(() {
-        _customers = List>.from(data);
+        _customers = List<JsonMap>.from(data);
         _loading = false;
       });
     }
@@ -84,7 +86,7 @@ class _DebtScreenState extends State<DebtScreen> {
     );
   }
 
-  void _showPayDebtDialog(Map<String, dynamic> customer) {
+  void _showPayDebtDialog(JsonMap customer) {
     final amountCtrl = TextEditingController(text: customer['total_debt'].toString());
     final noteCtrl = TextEditingController();
 
@@ -131,7 +133,7 @@ class _DebtScreenState extends State<DebtScreen> {
     );
   }
 
-  Future<void> _sendWhatsAppReminder(Map<String, dynamic> customer) async {
+  Future<void> _sendWhatsAppReminder(JsonMap customer) async {
     String cleanPhone = customer['phone'].toString().replaceAll(RegExp(r'[^0-9]'), '');
     if (cleanPhone.startsWith('0')) cleanPhone = '62${cleanPhone.substring(1)}';
 
