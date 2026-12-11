@@ -156,7 +156,7 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
     }
   }
 
-  void _showInvoiceDetailDialog(JsonMap sale) {
+  void _showInvoiceDetailSheet(JsonMap sale) {
     final rawItems = sale['sale_items'] as List? ?? [];
     final formattedItems = rawItems.map<JsonMap>((raw) {
       final m = JsonMap.from(raw as Map);
@@ -179,162 +179,256 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
     final discount = (sale['discount'] as num?)?.toDouble() ?? 0.0;
     final phone = (sale['customer_phone_walkin'] ?? '').toString();
 
+    final addressCtrl = TextEditingController(text: (sale['delivery_address'] ?? '').toString());
+    final driverCtrl = TextEditingController(text: (sale['driver_info'] ?? '').toString());
+
     double invoiceProfit = 0;
     for (var it in formattedItems) {
       invoiceProfit += (it['subtotal'] as double) - ((it['cost_price_snapshot'] as double) * (it['qty'] as double));
     }
     invoiceProfit -= discount;
 
-    showDialog(
+    Future<void> saveDeliveryEdits() async {
+      final newAddr = addressCtrl.text.trim();
+      final newDriver = driverCtrl.text.trim();
+      try {
+        await _supabase.from('sales').update({
+          'delivery_address': newAddr,
+          'driver_info': newDriver,
+        }).eq('id', sale['id']);
+        sale['delivery_address'] = newAddr;
+        sale['driver_info'] = newDriver;
+      } catch (_) {}
+    }
+
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.receipt_long, color: Color(0xFF1E3A8A)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                sale['invoice_number'],
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          left: 16,
+          right: 16,
+          top: 16,
         ),
-        content: SizedBox(
-          width: 460,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Waktu     : ${DateFormat('dd/MM/yyyy HH:mm').format(createdAt)} WIB'),
-                Text('Pelanggan : ${sale['customer_name_walkin'] ?? 'Pembeli Umum'}'),
-                Text('Metode    : ${sale['payment_method'].toString().toUpperCase()}'),
-                const Divider(height: 18),
-                const Text('Rincian Barang Dibeli:', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                if (formattedItems.isEmpty)
-                  const Text('Tidak ada data item.', style: TextStyle(color: Colors.grey))
-                else
-                  ...formattedItems.map((it) {
-                    final loc = it['source_location'] == 'gudang' ? 'Gudang' : 'Display';
-                    final itemProfit = (it['subtotal'] as double) -
-                        ((it['cost_price_snapshot'] as double) * (it['qty'] as double));
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  it['product_name'],
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              Text(
-                                _rp.format(it['subtotal']),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.receipt_long, color: Color(0xFF1E3A8A)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      sale['invoice_number'],
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              Text('Waktu     : ${DateFormat('dd/MM/yyyy HH:mm').format(createdAt)} WIB'),
+              Text('Pelanggan : ${sale['customer_name_walkin'] ?? 'Pembeli Umum'}'),
+              Text('Metode    : ${sale['payment_method'].toString().toUpperCase()}'),
+              const SizedBox(height: 10),
+              TextField(
+                controller: driverCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Sopir / Kendaraan (Bisa diisi/ubah untuk cetak ulang)',
+                  isDense: true,
+                  prefixIcon: Icon(Icons.local_shipping, size: 18),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: addressCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Alamat Tujuan Pengiriman',
+                  isDense: true,
+                  prefixIcon: Icon(Icons.location_on, size: 18),
+                ),
+              ),
+              const Divider(height: 18),
+              const Text('Rincian Barang Dibeli:', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              if (formattedItems.isEmpty)
+                const Text('Tidak ada data item.', style: TextStyle(color: Colors.grey))
+              else
+                ...formattedItems.map((it) {
+                  final loc = it['source_location'] == 'gudang' ? 'Gudang' : 'Display';
+                  final itemProfit = (it['subtotal'] as double) -
+                      ((it['cost_price_snapshot'] as double) * (it['qty'] as double));
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                it['product_name'],
                                 style: const TextStyle(fontWeight: FontWeight.bold),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${_fmtQty(it['qty'])} ${it['unit']} x ${_rp.format(it['sell_price'])} ($loc)',
-                                style: const TextStyle(fontSize: 12, color: Colors.black87),
-                              ),
-                              Text(
-                                'Laba: ${_rp.format(itemProfit)}',
-                                style: TextStyle(fontSize: 11, color: Colors.green.shade800, fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                const Divider(height: 18),
-                if (discount > 0) Text('Diskon Owner : -${_rp.format(discount)}'),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('TOTAL FAKTUR', style: TextStyle(fontWeight: FontWeight.bold)),
-                    Text(_rp.format(total), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Laba Bersih Faktur', style: TextStyle(color: Colors.green)),
-                    Text(_rp.format(invoiceProfit),
-                        style: TextStyle(color: Colors.green.shade800, fontWeight: FontWeight.bold)),
-                  ],
-                ),
-                if (remDebt > 0) ...[
-                  const SizedBox(height: 4),
-                  Text('Dibayar Awal : ${_rp.format(paid)}'),
-                  Text('Sisa Bon     : ${_rp.format(remDebt)}',
-                      style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                            ),
+                            Text(
+                              _rp.format(it['subtotal']),
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${_fmtQty(it['qty'])} ${it['unit']} x ${_rp.format(it['sell_price'])} ($loc)',
+                              style: const TextStyle(fontSize: 12, color: Colors.black87),
+                            ),
+                            Text(
+                              'Laba: ${_rp.format(itemProfit)}',
+                              style: TextStyle(fontSize: 11, color: Colors.green.shade800, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              const Divider(height: 18),
+              if (discount > 0) Text('Diskon Owner : -${_rp.format(discount)}'),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('TOTAL FAKTUR', style: TextStyle(fontWeight: FontWeight.bold)),
+                  Text(_rp.format(total), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Laba Bersih Faktur', style: TextStyle(color: Colors.green)),
+                  Text(_rp.format(invoiceProfit),
+                      style: TextStyle(color: Colors.green.shade800, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              if (remDebt > 0) ...[
+                const SizedBox(height: 4),
+                Text('Dibayar Awal : ${_rp.format(paid)}'),
+                Text('Sisa Bon     : ${_rp.format(remDebt)}',
+                    style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
               ],
-            ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.receipt, size: 18),
+                      label: const Text('Struk 80mm'),
+                      onPressed: () async {
+                        await saveDeliveryEdits();
+                        await PrintService.printInvoice(
+                          invoiceNo: sale['invoice_number'],
+                          customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
+                          items: formattedItems,
+                          total: total,
+                          paid: paid,
+                          remainingDebt: remDebt,
+                          isThermal80: true,
+                          driverOrPlate: driverCtrl.text.trim(),
+                          deliveryAddress: addressCtrl.text.trim(),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.picture_as_pdf, size: 18),
+                      label: const Text('Faktur A4'),
+                      onPressed: () async {
+                        await saveDeliveryEdits();
+                        await PrintService.printInvoice(
+                          invoiceNo: sale['invoice_number'],
+                          customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
+                          items: formattedItems,
+                          total: total,
+                          paid: paid,
+                          remainingDebt: remDebt,
+                          isThermal80: false,
+                          driverOrPlate: driverCtrl.text.trim(),
+                          deliveryAddress: addressCtrl.text.trim(),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1E3A8A)),
+                      icon: const Icon(Icons.local_shipping, size: 18),
+                      label: const Text('Cetak Surat Jalan'),
+                      onPressed: () async {
+                        await saveDeliveryEdits();
+                        await PrintService.printDeliveryNote(
+                          invoiceNo: sale['invoice_number'],
+                          customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
+                          deliveryAddress: addressCtrl.text.trim(),
+                          driverOrPlate: driverCtrl.text.trim(),
+                          items: formattedItems,
+                        );
+                      },
+                    ),
+                  ),
+                  if (phone.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                        icon: const Icon(Icons.send, size: 18),
+                        label: const Text('Kirim WA'),
+                        onPressed: () async {
+                          await saveDeliveryEdits();
+                          await WhatsAppService.sendInvoice(
+                            phone: phone,
+                            invoiceNo: sale['invoice_number'],
+                            customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
+                            items: formattedItems,
+                            total: total,
+                            paid: paid,
+                            remainingDebt: remDebt,
+                            paymentMethod: sale['payment_method'] ?? 'tunai',
+                            driverOrPlate: driverCtrl.text.trim(),
+                            deliveryAddress: addressCtrl.text.trim(),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ),
         ),
-        actions: [
-          OutlinedButton.icon(
-            icon: const Icon(Icons.receipt, size: 18),
-            label: const Text('Struk 80mm'),
-            onPressed: () => PrintService.printInvoice(
-              invoiceNo: sale['invoice_number'],
-              customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
-              items: formattedItems,
-              total: total,
-              paid: paid,
-              remainingDebt: remDebt,
-              isThermal80: true,
-            ),
-          ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.picture_as_pdf, size: 18),
-            label: const Text('Faktur A4'),
-            onPressed: () => PrintService.printInvoice(
-              invoiceNo: sale['invoice_number'],
-              customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
-              items: formattedItems,
-              total: total,
-              paid: paid,
-              remainingDebt: remDebt,
-              isThermal80: false,
-            ),
-          ),
-          if (phone.isNotEmpty)
-            FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
-              icon: const Icon(Icons.send, size: 18),
-              label: const Text('Kirim WA'),
-              onPressed: () => WhatsAppService.sendInvoice(
-                phone: phone,
-                invoiceNo: sale['invoice_number'],
-                customerName: sale['customer_name_walkin'] ?? 'Pembeli Umum',
-                items: formattedItems,
-                total: total,
-                paid: paid,
-                remainingDebt: remDebt,
-                paymentMethod: sale['payment_method'] ?? 'tunai',
-              ),
-            ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
-        ],
       ),
     );
   }
@@ -374,12 +468,12 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
           pw.Text('Rincian Transaksi (${_sales.length} Faktur):', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
-            headers: ['Tanggal', 'No. Faktur', 'Pelanggan', 'Metode', 'Total'],
+            headers: ['Tanggal', 'No. Faktur', 'Pelanggan', 'Sopir', 'Total'],
             data: _sales.map((s) => [
               DateFormat('dd/MM/yy HH:mm').format(DateTime.parse(s['created_at']).toLocal()),
               s['invoice_number'],
               s['customer_name_walkin'] ?? '-',
-              s['payment_method'].toString().toUpperCase(),
+              (s['driver_info'] ?? '-').toString().isEmpty ? '-' : s['driver_info'],
               _rp.format(s['total_amount']),
             ]).toList(),
           ),
@@ -392,9 +486,9 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
 
   Future<void> _exportCsvExcel() async {
     final sb = StringBuffer();
-    sb.writeln('Tanggal,No_Faktur,Pelanggan,Metode,Subtotal,Diskon,Omzet_Neto,Sisa_Bon');
+    sb.writeln('Tanggal,No_Faktur,Pelanggan,Sopir,Alamat,Metode,Subtotal,Diskon,Omzet_Neto,Sisa_Bon');
     for (var s in _sales) {
-      sb.writeln('${s['created_at']},${s['invoice_number']},"${s['customer_name_walkin']}",${s['payment_method']},${s['subtotal']},${s['discount']},${s['total_amount']},${s['remaining_debt']}');
+      sb.writeln('${s['created_at']},${s['invoice_number']},"${s['customer_name_walkin']}","${s['driver_info'] ?? ''}","${s['delivery_address'] ?? ''}",${s['payment_method']},${s['subtotal']},${s['discount']},${s['total_amount']},${s['remaining_debt']}');
     }
     final uri = Uri.dataFromString(sb.toString(), mimeType: 'text/csv', encoding: utf8);
     await launchUrl(uri);
@@ -530,7 +624,7 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
                     children: [
                       Text('Daftar Faktur (${_sales.length})',
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      const Text('Ketuk faktur untuk lihat isi barang',
+                      const Text('Ketuk faktur untuk rincian & Surat Jalan',
                           style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
                     ],
                   ),
@@ -545,10 +639,11 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
                   else
                     ..._sales.map((s) {
                       final itemCount = (s['sale_items'] as List?)?.length ?? 0;
+                      final driver = (s['driver_info'] ?? '').toString().trim();
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: ListTile(
-                          onTap: () => _showInvoiceDetailDialog(s),
+                          onTap: () => _showInvoiceDetailSheet(s),
                           leading: const CircleAvatar(
                             backgroundColor: Color(0xFFE0E7FF),
                             child: Icon(Icons.receipt, color: Color(0xFF1E3A8A)),
@@ -558,7 +653,7 @@ class _ReportTaxScreenState extends State<ReportTaxScreen> {
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                           ),
                           subtitle: Text(
-                            '${s['customer_name_walkin']} ($itemCount item)\n'
+                            '${s['customer_name_walkin']} ($itemCount item)${driver.isNotEmpty ? ' • Sopir: $driver' : ''}\n'
                             '${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.parse(s['created_at']).toLocal())} • ${s['payment_method'].toString().toUpperCase()}',
                           ),
                           isThreeLine: true,
