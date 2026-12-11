@@ -240,13 +240,14 @@ class PrintService {
     String? barcodeCode,
     String? code,
     num? price,
+    num? priceRetail,
     num? retailPrice,
     String? unit,
   }) async {
     final doc = pw.Document();
     final labelName = (name ?? productName ?? 'Barang').trim();
     final labelCode = (barcodeCode ?? barcode ?? code ?? 'GJ-000000').trim();
-    final labelPrice = (price ?? retailPrice ?? 0).toDouble();
+    final labelPrice = (priceRetail ?? price ?? retailPrice ?? 0).toDouble();
     final unitText = (unit ?? '').trim();
     final unitSuffix = unitText.isNotEmpty ? ' / $unitText' : '';
 
