@@ -298,4 +298,72 @@ class PrintService {
 
     await Printing.layoutPdf(onLayout: (format) async => doc.save());
   }
+
+  static Future<void> printCustomerStatement({
+    required String customerName,
+    String? projectName,
+    String? phone,
+    required double currentDebt,
+    required List<JsonMap> entries,
+  }) async {
+    final doc = pw.Document();
+    final nowStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        build: (ctx) => [
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('UD GELORA JAYA', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+                  pw.Text('Toko Bahan Bangunan & Material Proyek'),
+                ],
+              ),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text('REKENING KORAN BON PROYEK', style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+                  pw.Text('Dicetak: $nowStr'),
+                ],
+              ),
+            ],
+          ),
+          pw.Divider(),
+          pw.Text('Nama Klien / Pemborong : $customerName', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+          if (projectName != null && projectName.trim().isNotEmpty)
+            pw.Text('Nama Proyek            : ${projectName.trim()}'),
+          if (phone != null && phone.trim().isNotEmpty)
+            pw.Text('No. WhatsApp           : ${phone.trim()}'),
+          pw.SizedBox(height: 6),
+          pw.Text(
+            'SISA SALDO TAGIHAN SAAT INI : ${_rp.format(currentDebt)}',
+            style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 12),
+          pw.TableHelper.fromTextArray(
+            headers: ['Tanggal', 'Referensi', 'Keterangan Mutasi', 'Bon (+)', 'Bayar/Retur (-)', 'Saldo Bon'],
+            data: entries.map((e) {
+              final debit = (e['debit'] as num).toDouble();
+              final credit = (e['credit'] as num).toDouble();
+              final bal = (e['balance'] as num).toDouble();
+              return [
+                e['date_str'] ?? '-',
+                e['ref'] ?? '-',
+                e['description'] ?? '-',
+                debit > 0 ? _rp.format(debit) : '-',
+                credit > 0 ? _rp.format(credit) : '-',
+                _rp.format(bal),
+              ];
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+
+    await Printing.layoutPdf(onLayout: (format) async => doc.save());
+  }
 }
