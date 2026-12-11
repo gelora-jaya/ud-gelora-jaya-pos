@@ -243,6 +243,7 @@ class PrintService {
     num? priceRetail,
     num? retailPrice,
     String? unit,
+    num? copies,
   }) async {
     final doc = pw.Document();
     final labelName = (name ?? productName ?? 'Barang').trim();
@@ -250,47 +251,50 @@ class PrintService {
     final labelPrice = (priceRetail ?? price ?? retailPrice ?? 0).toDouble();
     final unitText = (unit ?? '').trim();
     final unitSuffix = unitText.isNotEmpty ? ' / $unitText' : '';
+    final totalCopies = (copies ?? 1).toInt().clamp(1, 200);
 
-    doc.addPage(
-      pw.Page(
-        pageFormat: const PdfPageFormat(
-          50 * PdfPageFormat.mm,
-          30 * PdfPageFormat.mm,
-          marginAll: 2 * PdfPageFormat.mm,
+    for (int i = 0; i < totalCopies; i++) {
+      doc.addPage(
+        pw.Page(
+          pageFormat: const PdfPageFormat(
+            50 * PdfPageFormat.mm,
+            30 * PdfPageFormat.mm,
+            marginAll: 2 * PdfPageFormat.mm,
+          ),
+          build: (ctx) => pw.Column(
+            mainAxisAlignment: pw.MainAxisAlignment.center,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Text(
+                'UD GELORA JAYA',
+                style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold),
+              ),
+              pw.SizedBox(height: 1),
+              pw.Text(
+                labelName,
+                maxLines: 1,
+                overflow: pw.TextOverflow.clip,
+                style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+              ),
+              pw.SizedBox(height: 2),
+              pw.BarcodeWidget(
+                barcode: pw.Barcode.code128(),
+                data: labelCode.isEmpty ? '000000' : labelCode,
+                width: 38 * PdfPageFormat.mm,
+                height: 10 * PdfPageFormat.mm,
+                drawText: true,
+                textStyle: const pw.TextStyle(fontSize: 6),
+              ),
+              pw.SizedBox(height: 2),
+              pw.Text(
+                '${_rp.format(labelPrice)}$unitSuffix',
+                style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+              ),
+            ],
+          ),
         ),
-        build: (ctx) => pw.Column(
-          mainAxisAlignment: pw.MainAxisAlignment.center,
-          crossAxisAlignment: pw.CrossAxisAlignment.center,
-          children: [
-            pw.Text(
-              'UD GELORA JAYA',
-              style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold),
-            ),
-            pw.SizedBox(height: 1),
-            pw.Text(
-              labelName,
-              maxLines: 1,
-              overflow: pw.TextOverflow.clip,
-              style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
-            ),
-            pw.SizedBox(height: 2),
-            pw.BarcodeWidget(
-              barcode: pw.Barcode.code128(),
-              data: labelCode.isEmpty ? '000000' : labelCode,
-              width: 38 * PdfPageFormat.mm,
-              height: 10 * PdfPageFormat.mm,
-              drawText: true,
-              textStyle: const pw.TextStyle(fontSize: 6),
-            ),
-            pw.SizedBox(height: 2),
-            pw.Text(
-              '${_rp.format(labelPrice)}$unitSuffix',
-              style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
-            ),
-          ],
-        ),
-      ),
-    );
+      );
+    }
 
     await Printing.layoutPdf(onLayout: (format) async => doc.save());
   }
