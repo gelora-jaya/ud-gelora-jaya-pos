@@ -1,0 +1,49 @@
+name: Build & Deploy UD GELORA JAYA Web
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Web Assets & Icons Exist
+        run: |
+          if [ ! -d "web/icons" ]; then
+            cp web/index.html /tmp/index.html.bak 2>/dev/null || true
+            cp web/manifest.json /tmp/manifest.json.bak 2>/dev/null || true
+            flutter create . --platforms=web --project-name ud_gelora_jaya
+            cp /tmp/index.html.bak web/index.html 2>/dev/null || true
+            cp /tmp/manifest.json.bak web/manifest.json 2>/dev/null || true
+          fi
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Build Flutter Web Release
+        run: >
+          flutter build web --release
+          --base-href "/ud-gelora-jaya-pos/"
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./build/web
