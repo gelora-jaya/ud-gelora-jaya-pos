@@ -134,9 +134,32 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    final isWide = MediaQuery.of(context).size.width >= 680;
+
+    final wifiInfo = Row(
+      children: [
+        const Icon(Icons.wifi_lock, size: 34, color: Color(0xFF1E3A8A)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Wi-Fi IndiHome Toko & Gudang', style: TextStyle(fontWeight: FontWeight.bold)),
+              Text('IP Terdaftar: ${_storeSettings?['allowed_public_ip'] ?? 'Belum dikunci'}'),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final lockButton = FilledButton.icon(
+      onPressed: _lockStoreWifiAndGps,
+      icon: const Icon(Icons.my_location, size: 18),
+      label: const Text('Kunci Wi-Fi Sekarang'),
+    );
 
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -144,30 +167,26 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
             color: Colors.blue.shade50,
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  const Icon(Icons.wifi_lock, size: 36, color: Color(0xFF1E3A8A)),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              child: isWide
+                  ? Row(
                       children: [
-                        const Text('Wi-Fi IndiHome Toko & Gudang', style: TextStyle(fontWeight: FontWeight.bold)),
-                        Text('IP Terdaftar: ${_storeSettings?['allowed_public_ip'] ?? 'Belum dikunci'}'),
+                        Expanded(child: wifiInfo),
+                        const SizedBox(width: 12),
+                        lockButton,
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        wifiInfo,
+                        const SizedBox(height: 10),
+                        lockButton,
                       ],
                     ),
-                  ),
-                  FilledButton.icon(
-                    onPressed: _lockStoreWifiAndGps,
-                    icon: const Icon(Icons.my_location),
-                    label: const Text('Kunci Wi-Fi Sekarang'),
-                  ),
-                ],
-              ),
             ),
           ),
-          const SizedBox(height: 16),
-          const Text('Daftar Akun & Hak Akses Wi-Fi Karyawan', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 14),
+          const Text('Daftar Akun & Hak Akses Wi-Fi Karyawan', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           Expanded(
             child: _employees.isEmpty
@@ -207,7 +226,7 @@ class _EmployeeScreenState extends State<EmployeeScreen> {
                                     FilledButton(
                                       style: FilledButton.styleFrom(backgroundColor: Colors.green),
                                       onPressed: () => _approveEmployee(emp['id']),
-                                      child: const Text('ACC / Terima'),
+                                      child: const Text('ACC'),
                                     ),
                                   IconButton(
                                     tooltip: 'Hapus Karyawan',
