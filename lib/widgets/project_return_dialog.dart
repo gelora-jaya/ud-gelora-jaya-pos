@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class ProjectReturnDialog extends StatefulWidget {
   final String? initialCustomerId;
   final VoidCallback onSuccess;
@@ -21,8 +23,8 @@ class _ProjectReturnDialogState extends State<ProjectReturnDialog> {
   final _supabase = Supabase.instance.client;
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
-  List> _customers = [];
-  List> _products = [];
+  List<JsonMap> _customers = [];
+  List<JsonMap> _products = [];
 
   String? _selectedCustomerId;
   String? _selectedProductId;
@@ -46,8 +48,8 @@ class _ProjectReturnDialogState extends State<ProjectReturnDialog> {
 
     if (mounted) {
       setState(() {
-        _customers = List>.from(custData);
-        _products = List>.from(prodData);
+        _customers = List<JsonMap>.from(custData);
+        _products = List<JsonMap>.from(prodData);
 
         if (_selectedCustomerId == null && _customers.isNotEmpty) {
           _selectedCustomerId = _customers.first['id'].toString();
@@ -61,7 +63,7 @@ class _ProjectReturnDialogState extends State<ProjectReturnDialog> {
     }
   }
 
-  Map<String, dynamic>? get _selectedCustomer {
+  JsonMap? get _selectedCustomer {
     if (_selectedCustomerId == null) return null;
     try {
       return _customers.firstWhere((c) => c['id'].toString() == _selectedCustomerId);
@@ -70,7 +72,7 @@ class _ProjectReturnDialogState extends State<ProjectReturnDialog> {
     }
   }
 
-  Map<String, dynamic>? get _selectedProduct {
+  JsonMap? get _selectedProduct {
     if (_selectedProductId == null) return null;
     try {
       return _products.firstWhere((p) => p['id'].toString() == _selectedProductId);
@@ -111,7 +113,7 @@ class _ProjectReturnDialogState extends State<ProjectReturnDialog> {
           customer: cust,
           product: prod!,
           qty: _qty,
-          result: Map<String, dynamic>.from(result),
+          result: JsonMap.from(result),
         );
       }
     } catch (e) {
@@ -126,10 +128,10 @@ class _ProjectReturnDialogState extends State<ProjectReturnDialog> {
   }
 
   void _showSummaryDialog({
-    required Map<String, dynamic>? customer,
-    required Map<String, dynamic> product,
+    required JsonMap? customer,
+    required JsonMap product,
     required double qty,
-    required Map<String, dynamic> result,
+    required JsonMap result,
   }) {
     final totalRefund = (result['total_refund'] as num).toDouble();
     final debtDeducted = (result['debt_deducted'] as num).toDouble();
