@@ -3,6 +3,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:intl/intl.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class PrintService {
   static final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
@@ -50,7 +52,7 @@ class PrintService {
   static Future<void> printInvoice({
     required String invoiceNo,
     required String customerName,
-    required List> items,
+    required List<JsonMap> items,
     required double total,
     required double paid,
     required double remainingDebt,
@@ -109,7 +111,7 @@ class PrintService {
     required String customerName,
     required String deliveryAddress,
     required String driverOrPlate,
-    required List> items,
+    required List<JsonMap> items,
   }) async {
     final doc = pw.Document();
     final sjNumber = invoiceNo.replaceFirst('INV-', 'SJ-');
