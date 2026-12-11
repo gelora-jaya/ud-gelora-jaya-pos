@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/print_service.dart';
 import '../services/sync_offline_service.dart';
 import '../widgets/project_return_dialog.dart';
 
@@ -149,6 +150,206 @@ class _DebtScreenState extends State<DebtScreen> {
     );
   }
 
+  Future<void> _showCustomerStatementSheet(JsonMap customer) async {
+    final custId = customer['id'];
+    final List<JsonMap> rawEvents = [];
+
+    try {
+      final salesRows = await _supabase
+          .from('sales')
+          .select('*, sale_items(product_name, qty)')
+          .eq('customer_id', custId)
+          .order('created_at', ascending: true);
+
+      for (var s in salesRows) {
+        final dt = DateTime.parse(s['created_at']).toLocal();
+        final remDebt = (s['remaining_debt'] as num?)?.toDouble() ?? 0.0;
+        final totalAmt = (s['total_amount'] as num?)?.toDouble() ?? 0.0;
+        final items = s['sale_items'] as List? ?? [];
+        final itemSummary = items.map((it) => '${it['product_name']} (${it['qty']})').join(', ');
+
+        if (remDebt > 0 || s['payment_method'] == 'bon_piutang') {
+          rawEvents.add({
+            'dt': dt,
+            'date_str': DateFormat('dd/MM/yy HH:mm').format(dt),
+            'ref': s['invoice_number'] ?? 'Faktur',
+            'description': itemSummary.isEmpty ? 'Pengambilan Material' : 'Bon: $itemSummary',
+            'debit': remDebt > 0 ? remDebt : totalAmt,
+            'credit': 0.0,
+          });
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final payRows = await _supabase
+          .from('debt_payments')
+          .select()
+          .eq('customer_id', custId)
+          .order('created_at', ascending: true);
+
+      for (var p in payRows) {
+        final dt = DateTime.parse(p['created_at']).toLocal();
+        final amt = (p['amount_paid'] as num?)?.toDouble() ?? 0.0;
+        final note = (p['notes'] ?? '').toString().trim();
+        rawEvents.add({
+          'dt': dt,
+          'date_str': DateFormat('dd/MM/yy HH:mm').format(dt),
+          'ref': 'CICILAN',
+          'description': note.isEmpty ? 'Pembayaran Cicilan Bon' : 'Bayar Bon ($note)',
+          'debit': 0.0,
+          'credit': amt,
+        });
+      }
+    } catch (_) {}
+
+    try {
+      final retRows = await _supabase
+          .from('project_returns')
+          .select()
+          .eq('customer_id', custId)
+          .order('created_at', ascending: true);
+
+      for (var r in retRows) {
+        final dt = DateTime.parse(r['created_at']).toLocal();
+        final val = (r['refund_amount'] ?? r['total_refund'] ?? 0) as num;
+        rawEvents.add({
+          'dt': dt,
+          'date_str': DateFormat('dd/MM/yy HH:mm').format(dt),
+          'ref': 'RETUR',
+          'description': 'Retur Sisa Material Proyek',
+          'debit': 0.0,
+          'credit': val.toDouble(),
+        });
+      }
+    } catch (_) {}
+
+    rawEvents.sort((a, b) => (a['dt'] as DateTime).compareTo(b['dt'] as DateTime));
+
+    double runningBalance = 0;
+    for (var ev in rawEvents) {
+      runningBalance += (ev['debit'] as double) - (ev['credit'] as double);
+      ev['balance'] = runningBalance;
+    }
+
+    final currentDebt = (customer['total_debt'] as num?)?.toDouble() ?? runningBalance;
+
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.menu_book, color: Color(0xFF1E3A8A)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Rekening Koran: ${customer['name']}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+              ],
+            ),
+            Text('Proyek: ${customer['project_name'] ?? '-'} • Sisa Bon: ${_rp.format(currentDebt)}',
+                style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.red)),
+            const Divider(),
+            SizedBox(
+              height: 330,
+              child: rawEvents.isEmpty
+                  ? const Center(child: Text('Belum ada riwayat mutasi transaksi bon untuk klien ini.'))
+                  : ListView.builder(
+                      itemCount: rawEvents.length,
+                      itemBuilder: (_, i) {
+                        final ev = rawEvents[i];
+                        final debit = ev['debit'] as double;
+                        final credit = ev['credit'] as double;
+                        final bal = ev['balance'] as double;
+
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          child: ListTile(
+                            dense: true,
+                            title: Text('${ev['date_str']} • ${ev['ref']}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                            subtitle: Text('${ev['description']}\nSaldo Bon: ${_rp.format(bal)}'),
+                            isThreeLine: true,
+                            trailing: Text(
+                              debit > 0 ? '+${_rp.format(debit)}' : '-${_rp.format(credit)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: debit > 0 ? Colors.red.shade700 : Colors.green.shade700,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.picture_as_pdf, size: 18),
+                    label: const Text('Cetak PDF'),
+                    onPressed: () => PrintService.printCustomerStatement(
+                      customerName: customer['name'] ?? '-',
+                      projectName: customer['project_name']?.toString(),
+                      phone: customer['phone']?.toString(),
+                      currentDebt: currentDebt,
+                      entries: rawEvents,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                    icon: const Icon(Icons.send, size: 18),
+                    label: const Text('Kirim Mutasi WA'),
+                    onPressed: () async {
+                      String cleanPhone = (customer['phone'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+                      if (cleanPhone.startsWith('0')) cleanPhone = '62${cleanPhone.substring(1)}';
+                      if (cleanPhone.isEmpty) return;
+
+                      final sb = StringBuffer();
+                      sb.writeln('*REKENING KORAN BON PROYEK*');
+                      sb.writeln('*UD GELORA JAYA*');
+                      sb.writeln('Klien  : ${customer['name']}');
+                      sb.writeln('Proyek : ${customer['project_name'] ?? '-'}');
+                      sb.writeln('--------------------------------');
+                      for (var ev in rawEvents) {
+                        final debit = ev['debit'] as double;
+                        final credit = ev['credit'] as double;
+                        sb.writeln('${ev['date_str']} | ${ev['ref']}');
+                        sb.writeln('  ${ev['description']}');
+                        sb.writeln('  ${debit > 0 ? 'Bon +${_rp.format(debit)}' : 'Bayar -${_rp.format(credit)}'} (Saldo: ${_rp.format(ev['balance'])})');
+                      }
+                      sb.writeln('--------------------------------');
+                      sb.writeln('*SISA TAGIHAN : ${_rp.format(currentDebt)}*');
+
+                      final uri = Uri.parse('https://wa.me/$cleanPhone?text=${Uri.encodeComponent(sb.toString())}');
+                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _sendWhatsAppReminder(JsonMap customer) async {
     String cleanPhone = customer['phone'].toString().replaceAll(RegExp(r'[^0-9]'), '');
     if (cleanPhone.startsWith('0')) cleanPhone = '62${cleanPhone.substring(1)}';
@@ -271,6 +472,11 @@ class _DebtScreenState extends State<DebtScreen> {
                                     spacing: 8,
                                     runSpacing: 8,
                                     children: [
+                                      OutlinedButton.icon(
+                                        icon: const Icon(Icons.menu_book, color: Color(0xFF1E3A8A), size: 16),
+                                        label: const Text('Rekening Koran'),
+                                        onPressed: () => _showCustomerStatementSheet(c),
+                                      ),
                                       OutlinedButton.icon(
                                         icon: const Icon(Icons.assignment_return, color: Colors.teal, size: 16),
                                         label: const Text('Retur Barang'),
