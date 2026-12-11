@@ -8,6 +8,8 @@ import 'debt_screen.dart';
 import 'report_tax_screen.dart';
 import 'employee_screen.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
@@ -44,28 +46,56 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
   final _supabase = Supabase.instance.client;
   bool _isRegister = false;
   bool _loading = false;
+  bool _obscurePass = true;
 
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
-  final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
 
+  String _toInternalEmail(String rawName) {
+    final clean = rawName.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return '$clean@udgelorajaya.id';
+  }
+
   Future<void> _submit() async {
+    final rawName = _nameCtrl.text.trim();
+    final pass = _passCtrl.text.trim();
+    final cleanId = rawName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+    if (cleanId.length < 3) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nama minimal 3 huruf/angka.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (pass.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Password minimal 6 karakter.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
     setState(() => _loading = true);
     try {
+      final internalEmail = _toInternalEmail(rawName);
+
       if (_isRegister) {
-        if (_nameCtrl.text.trim().isEmpty || _phoneCtrl.text.trim().isEmpty) {
-          throw Exception('Nama lengkap dan nomor HP/WA wajib diisi.');
+        final phone = _phoneCtrl.text.trim();
+        if (phone.length < 9) {
+          throw Exception('Nomor WhatsApp wajib diisi dengan benar (contoh: 0812xxxx).');
         }
+
         await _supabase.auth.signUp(
-          email: _emailCtrl.text.trim(),
-          password: _passCtrl.text.trim(),
+          email: internalEmail,
+          password: pass,
           data: {
-            'full_name': _nameCtrl.text.trim(),
-            'phone': _phoneCtrl.text.trim(),
+            'full_name': rawName,
+            'phone': phone,
             'role': 'pegawai',
           },
         );
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -76,14 +106,26 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
         }
       } else {
         await _supabase.auth.signInWithPassword(
-          email: _emailCtrl.text.trim(),
-          password: _passCtrl.text.trim(),
+          email: internalEmail,
+          password: pass,
+        );
+      }
+    } on AuthException catch (e) {
+      String msg = e.message;
+      if (msg.toLowerCase().contains('already registered')) {
+        msg = 'Nama "$rawName" sudah dipakai. Tambahkan nama belakang (contoh: $rawName 2).';
+      } else if (msg.toLowerCase().contains('invalid login')) {
+        msg = 'Nama atau password salah. Pastikan penulisan nama sama seperti saat mendaftar.';
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: Colors.red),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text('$e'.replaceFirst('Exception: ', '')), backgroundColor: Colors.red),
         );
       }
     } finally {
@@ -114,29 +156,39 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                     ),
                     const Text('Sistem Kasir, Stok Gudang & Piutang Proyek', style: TextStyle(color: Colors.grey)),
                     const SizedBox(height: 24),
-                    if (_isRegister) ...[
-                      TextField(
-                        controller: _nameCtrl,
-                        decoration: const InputDecoration(labelText: 'Nama Lengkap Karyawan', prefixIcon: Icon(Icons.person)),
+                    TextField(
+                      controller: _nameCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: InputDecoration(
+                        labelText: _isRegister ? 'Nama Lengkap / Nama Login' : 'Nama',
+                        hintText: 'Contoh: Grandy',
+                        prefixIcon: const Icon(Icons.person),
                       ),
+                    ),
+                    if (_isRegister) ...[
                       const SizedBox(height: 12),
                       TextField(
                         controller: _phoneCtrl,
                         keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(labelText: 'Nomor HP / WhatsApp', prefixIcon: Icon(Icons.phone)),
+                        decoration: const InputDecoration(
+                          labelText: 'Nomor WhatsApp (WA)',
+                          hintText: 'Contoh: 081217519169',
+                          prefixIcon: Icon(Icons.phone_android),
+                        ),
                       ),
-                      const SizedBox(height: 12),
                     ],
-                    TextField(
-                      controller: _emailCtrl,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email)),
-                    ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _passCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Password', prefixIcon: Icon(Icons.lock)),
+                      obscureText: _obscurePass,
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock),
+                        suffixIcon: IconButton(
+                          icon: Icon(_obscurePass ? Icons.visibility : Icons.visibility_off),
+                          onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                        ),
+                      ),
                       onSubmitted: (_) => _submit(),
                     ),
                     const SizedBox(height: 20),
@@ -181,7 +233,7 @@ class AccessVerificationScreen extends StatefulWidget {
 class _AccessVerificationScreenState extends State<AccessVerificationScreen> {
   final _supabase = Supabase.instance.client;
   bool _checking = true;
-  Map<String, dynamic>? _profile;
+  JsonMap? _profile;
   bool _wifiAllowed = false;
   String _blockReason = '';
 
@@ -246,7 +298,7 @@ class _AccessVerificationScreenState extends State<AccessVerificationScreen> {
                       const Text('Menunggu Konfirmasi Owner', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       Text(
-                        'Halo ${_profile?['full_name']}, akun Anda telah terdaftar namun belum diaktifkan oleh Owner UD GELORA JAYA.',
+                        'Halo ${_profile?['full_name'] ?? 'Karyawan'}, akun Anda telah terdaftar dengan WA ${_profile?['phone'] ?? '-'} namun belum diaktifkan oleh Owner UD GELORA JAYA.',
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 20),
@@ -316,7 +368,7 @@ class _AccessVerificationScreenState extends State<AccessVerificationScreen> {
 }
 
 class MainShellScreen extends StatefulWidget {
-  final Map<String, dynamic> profile;
+  final JsonMap profile;
   const MainShellScreen({super.key, required this.profile});
 
   @override
