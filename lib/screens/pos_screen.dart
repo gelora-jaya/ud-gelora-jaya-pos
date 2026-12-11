@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mobile_scanner/mobile_scanner.dart' hide Barcode;
 import '../services/print_service.dart';
+import '../services/sync_offline_service.dart';
 import '../services/whatsapp_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
@@ -16,7 +16,6 @@ class PosScreen extends StatefulWidget {
 }
 
 class _PosScreenState extends State<PosScreen> {
-  final _supabase = Supabase.instance.client;
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
   final _searchCtrl = TextEditingController();
   final _walkinNameCtrl = TextEditingController(text: 'Pembeli Umum');
@@ -41,15 +40,26 @@ class _PosScreenState extends State<PosScreen> {
   void initState() {
     super.initState();
     _loadInitialData();
+    SyncOfflineService.syncTick.addListener(_onAutoSync);
+  }
+
+  @override
+  void dispose() {
+    SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    super.dispose();
+  }
+
+  void _onAutoSync() {
+    _loadInitialData();
   }
 
   Future<void> _loadInitialData() async {
-    final prodData = await _supabase.from('products').select().order('name').limit(100);
-    final custData = await _supabase.from('customers').select().order('name');
+    final prodData = await SyncOfflineService.getProducts(limit: 200);
+    final custData = await SyncOfflineService.getCustomers();
     if (mounted) {
       setState(() {
-        _products = List<JsonMap>.from(prodData);
-        _customers = List<JsonMap>.from(custData);
+        _products = prodData;
+        _customers = custData;
       });
     }
   }
@@ -138,40 +148,32 @@ class _PosScreenState extends State<PosScreen> {
           if (limit > 0 && (currentDebt + remainingDebt) > limit) {
             throw Exception('Melebihi limit kredit pelanggan proyek (${_rp.format(limit)}).');
           }
-          await _supabase.from('customers').update({'total_debt': currentDebt + remainingDebt}).eq('id', _selectedCustomerId!);
         }
       }
 
-      final saleRes = await _supabase.from('sales').insert({
-        'invoice_number': invoiceNo,
-        'customer_id': _selectedCustomerId,
-        'customer_name_walkin': customerName,
-        'customer_phone_walkin': customerPhone,
-        'cashier_id': widget.profile['id'],
-        'payment_method': _paymentMethod,
-        'subtotal': _subtotal,
-        'discount': _discount,
-        'total_amount': _grandTotal,
-        'paid_amount': paid,
-        'remaining_debt': remainingDebt,
-        'due_date': _paymentMethod == 'bon_piutang' ? DateFormat('yyyy-MM-dd').format(_dueDate) : null,
-      }).select().single();
-
-      final saleItemsPayload = _cart.map((item) => {
-            'sale_id': saleRes['id'],
-            'product_id': item['product_id'],
-            'product_name': item['product_name'],
-            'source_location': item['source_location'],
-            'qty': item['qty'],
-            'cost_price_snapshot': item['cost_price_snapshot'],
-            'sell_price': item['sell_price'],
-            'subtotal': item['subtotal'],
-          }).toList();
-
-      await _supabase.from('sale_items').insert(saleItemsPayload);
-
       final itemsSnapshot = List<JsonMap>.from(_cart);
       final totalSnapshot = _grandTotal;
+
+      final queuedOffline = await SyncOfflineService.runOrQueue('pos_sale', {
+        'customer_id': _selectedCustomerId,
+        'remaining_debt': remainingDebt,
+        'sale': {
+          'invoice_number': invoiceNo,
+          'customer_id': _selectedCustomerId,
+          'customer_name_walkin': customerName,
+          'customer_phone_walkin': customerPhone,
+          'cashier_id': widget.profile['id'],
+          'payment_method': _paymentMethod,
+          'subtotal': _subtotal,
+          'discount': _discount,
+          'total_amount': _grandTotal,
+          'paid_amount': paid,
+          'remaining_debt': remainingDebt,
+          'due_date': _paymentMethod == 'bon_piutang' ? DateFormat('yyyy-MM-dd').format(_dueDate) : null,
+        },
+        'items': itemsSnapshot,
+      });
+
       setState(() {
         _cart.clear();
         _discountCtrl.text = '0';
@@ -180,6 +182,14 @@ class _PosScreenState extends State<PosScreen> {
       await _loadInitialData();
 
       if (mounted) {
+        if (queuedOffline) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Internet mati: Transaksi disimpan di perangkat & otomatis dikirim saat internet aktif!'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
         _showPostSaleDialog(
           invoiceNo: invoiceNo,
           customerName: customerName,
