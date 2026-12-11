@@ -26,6 +26,7 @@ class _PosScreenState extends State<PosScreen> {
   List<JsonMap> _products = [];
   List<JsonMap> _customers = [];
   final List<JsonMap> _cart = [];
+  final Map<String, TextEditingController> _qtyControllers = {};
 
   String _priceTier = 'retail';
   String _paymentMethod = 'tunai';
@@ -46,11 +47,26 @@ class _PosScreenState extends State<PosScreen> {
   @override
   void dispose() {
     SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    for (var c in _qtyControllers.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
   void _onAutoSync() {
     _loadInitialData();
+  }
+
+  String _formatQtyText(double q) {
+    return q % 1 == 0 ? q.toInt().toString() : q.toString();
+  }
+
+  TextEditingController _getQtyController(JsonMap item) {
+    final uid = item['cart_uid'].toString();
+    return _qtyControllers.putIfAbsent(
+      uid,
+      () => TextEditingController(text: _formatQtyText((item['qty'] as num).toDouble())),
+    );
   }
 
   Future<void> _loadInitialData() async {
@@ -75,10 +91,14 @@ class _PosScreenState extends State<PosScreen> {
     final price = _getTierPrice(product);
     setState(() {
       if (idx >= 0) {
-        _cart[idx]['qty'] = (_cart[idx]['qty'] as double) + 1;
-        _cart[idx]['subtotal'] = (_cart[idx]['qty'] as double) * (_cart[idx]['sell_price'] as double);
+        final newQty = (_cart[idx]['qty'] as double) + 1;
+        _cart[idx]['qty'] = newQty;
+        _cart[idx]['subtotal'] = newQty * (_cart[idx]['sell_price'] as double);
+        _getQtyController(_cart[idx]).text = _formatQtyText(newQty);
       } else {
-        _cart.add({
+        final uid = '${product['id']}_${DateTime.now().microsecondsSinceEpoch}';
+        final newItem = <String, dynamic>{
+          'cart_uid': uid,
           'product_id': product['id'],
           'product_name': product['name'],
           'unit': product['unit'],
@@ -87,8 +107,31 @@ class _PosScreenState extends State<PosScreen> {
           'cost_price_snapshot': (product['cost_price'] as num).toDouble(),
           'sell_price': price,
           'subtotal': price,
-        });
+        };
+        _cart.add(newItem);
+        _getQtyController(newItem);
       }
+      _syncPaidAmount();
+    });
+  }
+
+  void _updateItemQty(int idx, double newQty, {bool updateTextField = true}) {
+    if (newQty <= 0) return;
+    setState(() {
+      _cart[idx]['qty'] = newQty;
+      _cart[idx]['subtotal'] = newQty * (_cart[idx]['sell_price'] as double);
+      if (updateTextField) {
+        _getQtyController(_cart[idx]).text = _formatQtyText(newQty);
+      }
+      _syncPaidAmount();
+    });
+  }
+
+  void _removeCartItem(int idx) {
+    final uid = _cart[idx]['cart_uid'].toString();
+    setState(() {
+      _cart.removeAt(idx);
+      _qtyControllers.remove(uid)?.dispose();
       _syncPaidAmount();
     });
   }
@@ -176,6 +219,10 @@ class _PosScreenState extends State<PosScreen> {
 
       setState(() {
         _cart.clear();
+        for (var c in _qtyControllers.values) {
+          c.dispose();
+        }
+        _qtyControllers.clear();
         _discountCtrl.text = '0';
         _paidCtrl.text = '0';
       });
@@ -380,10 +427,11 @@ class _PosScreenState extends State<PosScreen> {
           ),
         const SizedBox(height: 8),
         SegmentedButton<String>(
+          showSelectedIcon: false,
           segments: const [
-            ButtonSegment(value: 'retail', label: Text('Harga Eceran')),
-            ButtonSegment(value: 'contractor', label: Text('Harga Tukang')),
-            ButtonSegment(value: 'project', label: Text('Harga Proyek')),
+            ButtonSegment(value: 'retail', label: Text('Eceran')),
+            ButtonSegment(value: 'contractor', label: Text('Tukang')),
+            ButtonSegment(value: 'project', label: Text('Proyek')),
           ],
           selected: {_priceTier},
           onSelectionChanged: (s) {
@@ -500,61 +548,109 @@ class _PosScreenState extends State<PosScreen> {
                   itemCount: _cart.length,
                   itemBuilder: (ctx, idx) {
                     final item = _cart[idx];
+                    final qtyCtrl = _getQtyController(item);
+                    final currentQty = (item['qty'] as num).toDouble();
+
                     return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
-                                Expanded(child: Text(item['product_name'], style: const TextStyle(fontWeight: FontWeight.bold))),
+                                Expanded(
+                                  child: Text(
+                                    item['product_name'],
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                  ),
+                                ),
                                 IconButton(
+                                  visualDensity: VisualDensity.compact,
                                   icon: const Icon(Icons.delete, color: Colors.red, size: 20),
-                                  onPressed: () => setState(() {
-                                    _cart.removeAt(idx);
-                                    _syncPaidAmount();
-                                  }),
+                                  onPressed: () => _removeCartItem(idx),
                                 ),
                               ],
                             ),
                             Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 DropdownButton<String>(
                                   value: item['source_location'],
+                                  isDense: true,
                                   items: const [
                                     DropdownMenuItem(value: 'display', child: Text('Dari Display')),
                                     DropdownMenuItem(value: 'gudang', child: Text('Dari Gudang')),
                                   ],
                                   onChanged: (loc) => setState(() => item['source_location'] = loc),
                                 ),
-                                const Spacer(),
-                                IconButton(
-                                  icon: const Icon(Icons.remove_circle_outline),
+                                Text(
+                                  _rp.format(item['subtotal']),
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1E3A8A)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                IconButton.outlined(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.remove, size: 18),
                                   onPressed: () {
-                                    setState(() {
-                                      if (item['qty'] > 1) {
-                                        item['qty'] -= 1;
-                                        item['subtotal'] = item['qty'] * item['sell_price'];
-                                      } else {
-                                        _cart.removeAt(idx);
+                                    if (currentQty > 1) {
+                                      _updateItemQty(idx, currentQty - 1);
+                                    } else {
+                                      _removeCartItem(idx);
+                                    }
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                SizedBox(
+                                  width: 74,
+                                  height: 36,
+                                  child: TextField(
+                                    controller: qtyCtrl,
+                                    textAlign: TextAlign.center,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                    ),
+                                    onTap: () {
+                                      qtyCtrl.selection = TextSelection(
+                                        baseOffset: 0,
+                                        extentOffset: qtyCtrl.text.length,
+                                      );
+                                    },
+                                    onChanged: (val) {
+                                      final parsed = double.tryParse(val.replaceAll(',', '.'));
+                                      if (parsed != null && parsed > 0) {
+                                        _updateItemQty(idx, parsed, updateTextField: false);
                                       }
-                                      _syncPaidAmount();
-                                    });
-                                  },
+                                    },
+                                    onSubmitted: (val) {
+                                      final parsed = double.tryParse(val.replaceAll(',', '.'));
+                                      if (parsed == null || parsed <= 0) {
+                                        _updateItemQty(idx, 1.0, updateTextField: true);
+                                      } else {
+                                        _updateItemQty(idx, parsed, updateTextField: true);
+                                      }
+                                    },
+                                  ),
                                 ),
-                                Text('${item['qty']} ${item['unit']}'),
-                                IconButton(
-                                  icon: const Icon(Icons.add_circle_outline),
-                                  onPressed: () {
-                                    setState(() {
-                                      item['qty'] += 1;
-                                      item['subtotal'] = item['qty'] * item['sell_price'];
-                                      _syncPaidAmount();
-                                    });
-                                  },
+                                const SizedBox(width: 6),
+                                IconButton.outlined(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.add, size: 18),
+                                  onPressed: () => _updateItemQty(idx, currentQty + 1),
                                 ),
-                                Text(_rp.format(item['subtotal']), style: const TextStyle(fontWeight: FontWeight.bold)),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${item['unit']} (@ ${_rp.format(item['sell_price'])})',
+                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
                               ],
                             ),
                           ],
