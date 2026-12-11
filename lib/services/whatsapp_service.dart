@@ -1,6 +1,8 @@
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class WhatsAppService {
   static final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
@@ -13,7 +15,7 @@ class WhatsAppService {
     required String phone,
     required String invoiceNo,
     required String customerName,
-    required List> items,
+    required List<JsonMap> items,
     required double total,
     required double paid,
     required double remainingDebt,
