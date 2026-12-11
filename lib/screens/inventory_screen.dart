@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/sync_offline_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -27,16 +28,32 @@ class _InventoryScreenState extends State<InventoryScreen> {
   void initState() {
     super.initState();
     _loadAll();
+    SyncOfflineService.syncTick.addListener(_onAutoSync);
   }
 
-  Future<void> _loadAll() async {
-    setState(() => _loading = true);
-    final prod = await _supabase.from('products').select().order('name');
-    final supp = await _supabase.from('suppliers').select().order('name');
+  @override
+  void dispose() {
+    SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    super.dispose();
+  }
+
+  void _onAutoSync() {
+    _loadAll(silent: true);
+  }
+
+  Future<void> _loadAll({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loading = true);
+    final prod = await SyncOfflineService.getProducts(limit: 300);
+    List<JsonMap> supp = _suppliers;
+    try {
+      final sData = await _supabase.from('suppliers').select().order('name');
+      supp = List<JsonMap>.from(sData);
+    } catch (_) {}
+
     if (mounted) {
       setState(() {
-        _products = List<JsonMap>.from(prod);
-        _suppliers = List<JsonMap>.from(supp);
+        _products = prod;
+        _suppliers = supp;
         _loading = false;
       });
     }
@@ -103,7 +120,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 'stock_warehouse': double.tryParse(whCtrl.text) ?? 0,
               });
               if (ctx.mounted) Navigator.pop(ctx);
-              _loadAll();
+              _loadAll(silent: true);
             },
             child: const Text('Simpan Barang'),
           ),
@@ -160,16 +177,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   wh += qty;
                 }
 
-                await _supabase.from('products').update({'stock_display': disp, 'stock_warehouse': wh}).eq('id', product['id']);
-                await _supabase.from('stock_movements').insert({
+                final offline = await SyncOfflineService.runOrQueue('stock_transfer', {
                   'product_id': product['id'],
-                  'movement_type': direction,
+                  'direction': direction,
                   'qty': qty,
+                  'new_display': disp,
+                  'new_warehouse': wh,
                   'performed_by': widget.profile['id'],
                 });
 
                 if (ctx.mounted) Navigator.pop(ctx);
-                _loadAll();
+                if (offline && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Offline: Mutasi stok disimpan & otomatis terkirim saat online.'), backgroundColor: Colors.orange),
+                  );
+                }
+                _loadAll(silent: true);
               },
               child: const Text('Pindahkan Stok'),
             ),
@@ -240,33 +263,28 @@ class _InventoryScreenState extends State<InventoryScreen> {
             FilledButton(
               onPressed: () async {
                 if (selectedProductId == null) return;
-                String? suppId = selectedSupplierId;
-                if (newSupplierCtrl.text.trim().isNotEmpty) {
-                  final ins = await _supabase.from('suppliers').insert({'name': newSupplierCtrl.text.trim()}).select().single();
-                  suppId = ins['id'];
-                }
-
                 final qty = double.tryParse(qtyCtrl.text) ?? 0;
                 final buyPrice = double.tryParse(buyPriceCtrl.text) ?? 0;
                 final total = qty * buyPrice;
 
-                final po = await _supabase.from('purchases').insert({
+                final offline = await SyncOfflineService.runOrQueue('supplier_purchase', {
                   'po_number': 'PO-${DateFormat('yyyyMMdd-HHmmss').format(DateTime.now())}',
-                  'supplier_id': suppId,
-                  'total_amount': total,
-                  'created_by': widget.profile['id'],
-                }).select().single();
-
-                await _supabase.from('purchase_items').insert({
-                  'purchase_id': po['id'],
+                  'supplier_id': selectedSupplierId,
+                  'new_supplier_name': newSupplierCtrl.text.trim(),
                   'product_id': selectedProductId,
                   'qty': qty,
                   'buy_price': buyPrice,
-                  'subtotal': total,
+                  'total_amount': total,
+                  'created_by': widget.profile['id'],
                 });
 
                 if (ctx.mounted) Navigator.pop(ctx);
-                _loadAll();
+                if (offline && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Offline: Barang masuk disimpan & otomatis terkirim saat online.'), backgroundColor: Colors.orange),
+                  );
+                }
+                _loadAll(silent: true);
               },
               child: const Text('Simpan Barang Masuk'),
             ),
