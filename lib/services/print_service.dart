@@ -261,34 +261,46 @@ class PrintService {
             30 * PdfPageFormat.mm,
             marginAll: 2 * PdfPageFormat.mm,
           ),
-          build: (ctx) => pw.Column(
-            mainAxisAlignment: pw.MainAxisAlignment.center,
+          build: (ctx) => pw.Row(
             crossAxisAlignment: pw.CrossAxisAlignment.center,
             children: [
-              pw.Text(
-                'UD GELORA JAYA',
-                style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold),
-              ),
-              pw.SizedBox(height: 1),
-              pw.Text(
-                labelName,
-                maxLines: 1,
-                overflow: pw.TextOverflow.clip,
-                style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
-              ),
-              pw.SizedBox(height: 2),
               pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: labelCode.isEmpty ? '000000' : labelCode,
-                width: 38 * PdfPageFormat.mm,
-                height: 10 * PdfPageFormat.mm,
-                drawText: true,
-                textStyle: const pw.TextStyle(fontSize: 6),
+                barcode: pw.Barcode.qrCode(),
+                data: labelCode.isEmpty ? 'GJ-000000' : labelCode,
+                width: 21 * PdfPageFormat.mm,
+                height: 21 * PdfPageFormat.mm,
+                drawText: false,
               ),
-              pw.SizedBox(height: 2),
-              pw.Text(
-                '${_rp.format(labelPrice)}$unitSuffix',
-                style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+              pw.SizedBox(width: 2.5 * PdfPageFormat.mm),
+              pw.Expanded(
+                child: pw.Column(
+                  mainAxisAlignment: pw.MainAxisAlignment.center,
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      'UD GELORA JAYA',
+                      style: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold),
+                    ),
+                    pw.SizedBox(height: 1.5),
+                    pw.Text(
+                      labelName,
+                      maxLines: 2,
+                      overflow: pw.TextOverflow.clip,
+                      style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+                    ),
+                    pw.SizedBox(height: 1.5),
+                    pw.Text(
+                      labelCode,
+                      maxLines: 1,
+                      style: const pw.TextStyle(fontSize: 6),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      '${_rp.format(labelPrice)}$unitSuffix',
+                      style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
