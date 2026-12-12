@@ -27,6 +27,7 @@ class _PosScreenState extends State<PosScreen> {
   final _discountCtrl = TextEditingController(text: '0');
   final _paidCtrl = TextEditingController(text: '0');
 
+  MobileScannerController? _scannerCtrl;
   List<JsonMap> _products = [];
   List<JsonMap> _customers = [];
   List<JsonMap> _buyerDirectory = [];
@@ -54,6 +55,7 @@ class _PosScreenState extends State<PosScreen> {
   @override
   void dispose() {
     SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    _scannerCtrl?.dispose();
     for (var c in _qtyControllers.values) {
       c.dispose();
     }
@@ -62,6 +64,30 @@ class _PosScreenState extends State<PosScreen> {
 
   void _onAutoSync() {
     _loadInitialData();
+  }
+
+  void _togglePosCamera() {
+    if (_showCamera) {
+      _scannerCtrl?.dispose();
+      _scannerCtrl = null;
+      setState(() => _showCamera = false);
+    } else {
+      _scannerCtrl?.dispose();
+      _scannerCtrl = MobileScannerController(
+        detectionSpeed: DetectionSpeed.noDuplicates,
+        facing: CameraFacing.back,
+        formats: const [
+          BarcodeFormat.qrCode,
+          BarcodeFormat.ean13,
+          BarcodeFormat.ean8,
+          BarcodeFormat.upcA,
+          BarcodeFormat.upcE,
+          BarcodeFormat.code128,
+          BarcodeFormat.code39,
+        ],
+      );
+      setState(() => _showCamera = true);
+    }
   }
 
   String _normalizePhone(String raw) {
@@ -782,7 +808,7 @@ class _PosScreenState extends State<PosScreen> {
             Expanded(
               child: TextField(
                 controller: _searchCtrl,
-                decoration: const InputDecoration(hintText: 'Cari barang / scan barcode...', prefixIcon: Icon(Icons.search)),
+                decoration: const InputDecoration(hintText: 'Cari barang / scan QR & barcode...', prefixIcon: Icon(Icons.search)),
                 onChanged: (_) => setState(() {}),
                 onSubmitted: (val) {
                   final exact = _products.where((p) => p['barcode'].toString().toLowerCase() == val.trim().toLowerCase()).toList();
@@ -795,27 +821,82 @@ class _PosScreenState extends State<PosScreen> {
             ),
             const SizedBox(width: 8),
             IconButton.filled(
-              onPressed: () => setState(() => _showCamera = !_showCamera),
+              style: IconButton.styleFrom(
+                backgroundColor: _showCamera ? Colors.red : const Color(0xFF1E3A8A),
+              ),
+              onPressed: _togglePosCamera,
               icon: Icon(_showCamera ? Icons.close : Icons.qr_code_scanner),
             ),
           ],
         ),
-        if (_showCamera)
+        if (_showCamera && _scannerCtrl != null) ...[
+          const SizedBox(height: 8),
           SizedBox(
-            height: 150,
-            child: MobileScanner(
-              onDetect: (cap) {
-                final code = cap.barcodes.isNotEmpty ? cap.barcodes.first.rawValue : null;
-                if (code != null) {
-                  final match = _products.where((p) => p['barcode'] == code).toList();
-                  if (match.isNotEmpty) {
-                    _addToCart(match.first);
-                    setState(() => _showCamera = false);
-                  }
-                }
-              },
+            height: 200,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  MobileScanner(
+                    controller: _scannerCtrl,
+                    onDetect: (cap) {
+                      final raw = cap.barcodes.isNotEmpty ? cap.barcodes.first.rawValue : null;
+                      if (raw != null && raw.trim().isNotEmpty) {
+                        final code = raw.trim().toLowerCase();
+                        final match = _products.where((p) {
+                          return p['barcode'].toString().trim().toLowerCase() == code ||
+                              (p['sku'] ?? '').toString().trim().toLowerCase() == code;
+                        }).toList();
+
+                        _scannerCtrl?.dispose();
+                        _scannerCtrl = null;
+                        setState(() => _showCamera = false);
+
+                        if (match.isNotEmpty) {
+                          _addToCart(match.first);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('+ 1 ${match.first['name']} masuk keranjang'),
+                              backgroundColor: Colors.green,
+                              duration: const Duration(seconds: 1),
+                            ),
+                          );
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Kode "${raw.trim()}" belum terdaftar di daftar barang.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                  Center(
+                    child: Container(
+                      width: 150,
+                      height: 150,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.amber, width: 2.5),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: IconButton.filled(
+                      style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                      icon: const Icon(Icons.flash_on, color: Colors.amber, size: 20),
+                      onPressed: () => _scannerCtrl?.toggleTorch(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+        ],
         const SizedBox(height: 8),
         SegmentedButton<String>(
           showSelectedIcon: false,
