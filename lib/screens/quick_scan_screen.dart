@@ -19,6 +19,7 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
   final _searchCtrl = TextEditingController();
   final _rp = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
+  MobileScannerController? _scannerCtrl;
   List<JsonMap> _allProducts = [];
   bool _loading = true;
   bool _cameraActive = false;
@@ -33,11 +34,37 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
   @override
   void dispose() {
     SyncOfflineService.syncTick.removeListener(_onAutoSync);
+    _scannerCtrl?.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
   void _onAutoSync() {
     _loadProducts(silent: true);
+  }
+
+  void _toggleCamera() {
+    if (_cameraActive) {
+      _scannerCtrl?.dispose();
+      _scannerCtrl = null;
+      setState(() => _cameraActive = false);
+    } else {
+      _scannerCtrl?.dispose();
+      _scannerCtrl = MobileScannerController(
+        detectionSpeed: DetectionSpeed.noDuplicates,
+        facing: CameraFacing.back,
+        formats: const [
+          BarcodeFormat.qrCode,
+          BarcodeFormat.ean13,
+          BarcodeFormat.ean8,
+          BarcodeFormat.upcA,
+          BarcodeFormat.upcE,
+          BarcodeFormat.code128,
+          BarcodeFormat.code39,
+        ],
+      );
+      setState(() => _cameraActive = true);
+    }
   }
 
   Future<void> _loadProducts({bool silent = false}) async {
@@ -53,6 +80,8 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
 
   void _showBarcodeDialog(JsonMap item) {
     int copies = 1;
+    final codeData = (item['barcode'] ?? 'GJ-000000').toString();
+
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -61,19 +90,29 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              BarcodeWidget(
-                barcode: Barcode.code128(),
-                data: item['barcode'],
-                width: 220,
-                height: 70,
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: Colors.grey.shade300),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: BarcodeWidget(
+                  barcode: Barcode.qrCode(),
+                  data: codeData,
+                  width: 170,
+                  height: 170,
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
+              Text('Kode QR: $codeData', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const SizedBox(height: 4),
               Text('Harga Eceran: ${_rp.format(item['price_retail'])} / ${item['unit']}'),
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Text('Jumlah Cetak Stiker: '),
+                  const Text('Jumlah Stiker: '),
                   IconButton(
                     icon: const Icon(Icons.remove_circle_outline),
                     onPressed: copies > 1 ? () => setDlgState(() => copies--) : null,
@@ -91,11 +130,11 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
             FilledButton.icon(
               icon: const Icon(Icons.print),
-              label: const Text('Cetak Label'),
+              label: const Text('Cetak Stiker QR'),
               onPressed: () {
                 Navigator.pop(ctx);
                 PrintService.printBarcodeLabel(
-                  barcodeCode: item['barcode'],
+                  barcodeCode: codeData,
                   productName: item['name'],
                   priceRetail: (item['price_retail'] as num).toDouble(),
                   unit: item['unit'],
@@ -129,9 +168,8 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
               Expanded(
                 child: TextField(
                   controller: _searchCtrl,
-                  autofocus: true,
                   decoration: InputDecoration(
-                    hintText: 'Ketik nama barang atau scan barcode USB...',
+                    hintText: 'Ketik nama / kode QR / barcode...',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
@@ -147,30 +185,93 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: _cameraActive ? Colors.red : const Color(0xFFD97706),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
                 ),
-                onPressed: () => setState(() => _cameraActive = !_cameraActive),
+                onPressed: _toggleCamera,
                 icon: Icon(_cameraActive ? Icons.close : Icons.qr_code_scanner),
-                label: Text(_cameraActive ? 'Tutup Kamera' : 'Scan Kamera'),
+                label: Text(_cameraActive ? 'Tutup' : 'Scan QR/Barcode'),
               ),
             ],
           ),
-          if (_cameraActive) ...[
+          if (_cameraActive && _scannerCtrl != null) ...[
             const SizedBox(height: 12),
             SizedBox(
-              height: 200,
+              height: 230,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: MobileScanner(
-                  onDetect: (capture) {
-                    final code = capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
-                    if (code != null && code.isNotEmpty) {
-                      setState(() {
-                        _cameraActive = false;
-                        _searchCtrl.text = code;
-                      });
-                    }
-                  },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    MobileScanner(
+                      controller: _scannerCtrl,
+                      onDetect: (capture) {
+                        final raw = capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
+                        if (raw != null && raw.trim().isNotEmpty) {
+                          final scanned = raw.trim();
+                          _scannerCtrl?.dispose();
+                          _scannerCtrl = null;
+                          setState(() {
+                            _cameraActive = false;
+                            _searchCtrl.text = scanned;
+                          });
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Terbaca: $scanned'),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                    Center(
+                      child: Container(
+                        width: 170,
+                        height: 170,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.amber, width: 2.5),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Row(
+                        children: [
+                          IconButton.filled(
+                            style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                            tooltip: 'Lampu Senter',
+                            icon: const Icon(Icons.flash_on, color: Colors.amber),
+                            onPressed: () => _scannerCtrl?.toggleTorch(),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton.filled(
+                            style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                            tooltip: 'Ganti Kamera',
+                            icon: const Icon(Icons.cameraswitch, color: Colors.white),
+                            onPressed: () => _scannerCtrl?.switchCamera(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 8,
+                      left: 12,
+                      right: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Arahkan QR Code stiker atau Barcode pabrik dari jarak ±20 cm',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white, fontSize: 11.5),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -203,7 +304,7 @@ class _QuickScanScreenState extends State<QuickScanScreen> {
                                         ),
                                       ),
                                       IconButton(
-                                        tooltip: 'Lihat & Cetak Barcode',
+                                        tooltip: 'Lihat & Cetak Stiker QR',
                                         icon: const Icon(Icons.qr_code_2, color: Color(0xFF1E3A8A)),
                                         onPressed: () => _showBarcodeDialog(item),
                                       ),
